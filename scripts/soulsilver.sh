@@ -79,6 +79,6 @@ step ss-renderer     bash -c "cd '$F' && make DEV='$DEV' libnative-render-gu2d.a
 cp -f "$F/libnative-render-gu2d.a" "$P/libss-render.a"; cp -f "$F/window_adapter.o" "$P/window_adapter.o"
 rm -f "$P"/{frame,main,osk,ss_memlog,romfs,input,fieldmap_native}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
 step ss-app          make -C "$P" PSP_EBOOT_TITLE="SoulSilver v$(cat "$ROOT/VERSION")" PSP_NATIVE_PROBE_FRAMES=0 PSP_NATIVE_PLAY=1 DEV="$DEV" $(art_args soulsilver "$P")
-OUT=$(dist_dir soulsilver "$DEV" NativeSoulSilver); mkdir -p "$OUT"; cp -f "$P/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-dual}" > "$OUT/pspoke.cfg"
+OUT=$(dist_dir soulsilver "$DEV" NativeSoulSilver); mkdir -p "$OUT"; cp -f "$P/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
 python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-soulsilver.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-soulsilver.json)"
 log "Done: $OUT/EBOOT.PBP"

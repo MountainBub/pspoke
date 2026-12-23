@@ -12,6 +12,10 @@ version numbering; report fork-specific bugs to this fork's issue tracker, not u
 Pokémon Platinum and SoulSilver running **natively on a PSP**. The game is compiled into a real PSP program
 (it is not an emulator), so it runs at close to full speed on real hardware (tested on a PSP-3001).
 
+The focus of this fork is bringing the FullDex experience to PSP, especially for Platinum. FullDex is the
+recommended layout and is selected by default for both games. Use `--layout dual` or `--layout single` to choose
+an alternative.
+
 > **Beta.** PSpoke MountainBub Fork is still in beta: expect bugs, and keep backups of your saves. Bug reports and
 > contributions are very welcome; see [Bug reports and contributing](#bug-reports-and-contributing).
 
@@ -71,6 +75,9 @@ Clone this fork from its GitHub page, then run:
 ./build.sh soulsilver --rom "/path/to/SoulSilver.nds"
 ```
 
+Platinum builds default to FullDex. Use `--layout dual` or `--layout single` to choose another starting layout;
+these flags set `pspoke.cfg`.
+
 `build.sh` checks for the few tools it needs (git, python3, make, patch, rsync, curl) and offers to install any that
 are missing. Details and per-platform notes (macOS, Linux, Windows/WSL) are in [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -93,9 +100,11 @@ Options:
 
   The choice is stored in `pspoke.cfg` next to the EBOOT, so you can also change it on the memory stick without
   rebuilding: edit the line to `display=bilinear`, `display=integer` or `display=nearest`.
-- `--layout` picks how the two DS screens share the display: `dual` (default) shows both, one large and one small;
-  `single` shows one screen at a time at full height. SELECT + △ switches layouts during play; this option only
-  sets the starting layout, stored as `layout=dual` or `layout=single` in `pspoke.cfg`.
+- `--layout` sets the starting display mode in `pspoke.cfg`: Platinum defaults to `fulldex`, which enables
+  FullDex's scene-specific layouts. Use `--layout dual` to show both DS screens or `--layout single` to show
+  one original screen at a time.
+  SELECT + △ switches between dual and single-screen views while playing. Edit `layout=dual` or
+  `layout=fulldex` beside the EBOOT to switch FullDex on or off.
 - Platinum uses software PCM mixing by default. To compare the PSP voice mixer, add
   `audio=sas` on its own line in `pspoke.cfg` beside the EBOOT and restart the game.
   Set `audio=pcm` or remove the line to switch back. The startup entry in
@@ -108,7 +117,7 @@ Options:
 This fork starts at **v0.1.0**, as recorded in `VERSION`. Its version numbering is independent of upstream pspoke
 releases. Versioned packages live in `dist/releases/`; the `LATEST` file identifies the newest package version.
 Each package includes its version and checksums for the EBOOT and configuration. Run
-`bash scripts/publish-version.sh <built-game-folder>` for FullDex Platinum, or append `soulsilver` for a
+`bash scripts/publish-version.sh <built-game-folder>` for Platinum, or append `soulsilver` for a
 NativeSoulSilver package. Published versions are never overwritten.
 
 ## Shared PSP support
@@ -118,9 +127,10 @@ ROM read retries, save creation and ad hoc transport. Each game keeps its own
 camera, screen effects and game logic. SoulSilver uses a separate wireless group.
 Its missing multiplayer applications remain disabled.
 
-SoulSilver builds in this fork include experimental FullDex layout support. Local builds default to dual screens.
-To enable FullDex, set `layout=fulldex` in `NativeSoulSilver/pspoke.cfg`. Select + L toggles touch mode, and
-Select + Triangle switches between dual and single views. The
+SoulSilver builds in this fork include experimental FullDex layout support, enabled by default. Pass
+`--layout dual` to build with the standard two-screen view, or set `layout=dual` in `NativeSoulSilver/pspoke.cfg`.
+In FullDex, Select + L toggles touch mode, Circle taps, and R remains the game's R button. Select + Triangle
+switches between dual and single views. The
 [upstream SoulSilver rules](https://github.com/guilhermeG23/pokemon-fulldex/blob/6ced2c1/frontend/main.cpp)
 supply the X menu, Bag, PC, map and phone crops. Battle buttons share the
 Gen 4 strip. The Pokédex, trainer card and summary use side-by-side screens.
@@ -133,12 +143,14 @@ increments for features and major increments for breaking changes.
 ## FullDex Platinum for PSP (experimental)
 
 ```sh
-./build.sh fulldex --rom "/path/to/Platinum.nds"
-scripts/install.sh fulldex "/Volumes/<memory stick>" "/path/to/Platinum.nds"
+./build.sh platinum --rom "/path/to/Platinum.nds"
+scripts/install.sh platinum "/Volumes/<memory stick>" "/path/to/Platinum.nds"
 ```
 
-The output is `dist/fulldex/FullDexPlatinum`. The installer creates a separate
-`PSP/GAME/FullDexPlatinum` directory and preserves any save already there.
+Plain `./build.sh platinum` defaults to `layout=fulldex`. Pass `--layout dual` or `--layout single` to choose
+another starting layout; the build records the selection in `pspoke.cfg`. The build and install scripts use
+`dist/platinum/NativePlatinum` and the
+`PSP/GAME/NativePlatinum` folder, so the mode can be changed without moving the ROM or save.
 If the save is missing, Platinum creates a blank 512 KiB save on startup.
 Use the in-game Save command to record progress.
 To continue an existing native Platinum game, back up its `Platinum.native.sav`
@@ -156,13 +168,13 @@ screen textures.
 - On normal field frames the 3D scene fills the screen while the 2D interface
   keeps its proportions. The X menu stays on the right throughout brightness fades. Special
   window effects can temporarily use the combined image.
-- Rowan's touch prompts appear beside the dialogue. Press Circle for Yes or the
+- In FullDex mode, Rowan's touch prompts appear beside the dialogue. Press Circle for Yes or the
   Poké Ball, and Cross for No.
-- In battle, use the D-pad and Circle to choose commands and moves beside the
+- In FullDex mode, use the D-pad and Circle to choose commands and moves beside the
   message box. The health boxes move to the screen edges and button labels
   keep their proportions. Cross cancels. Target selection, battle Bag and party screens
   use the touch panel. The Pokédex, Trainer Card and PC show both pages together.
-- L and R work as the DS shoulder buttons, including in manual touch mode.
+- In FullDex mode, L and R work as the DS shoulder buttons, including in manual touch mode.
   Press Select + L to focus the secondary (touch) screen and toggle stylus mode.
   Aim with the analog stick; press Circle (the PSP A button) to make a stylus tap
   at the pointer. Press Select + L again to return focus to the main screen.
@@ -180,8 +192,9 @@ screen textures.
   Restart the game after editing the file. This skips Pokémon sprite motion
   and its wait on entry, switches and capture breakouts. Cries still play.
   Use `pokemon_animations=on` (default) to restore normal behavior.
-- Keep `layout=fulldex` in `pspoke.cfg` beside the EBOOT. FullDex builds default
-  to `display=bilinear` to smooth the fractional scale from 192 to 272 rows.
+- Platinum builds enable FullDex by default. Use `--layout dual` at build time or set `layout=dual` in
+  `pspoke.cfg` beside the EBOOT to use the standard two-screen view. The shared build
+  defaults to `display=nearest`; choose `display=bilinear` to smooth the fractional scale from 192 to 272 rows.
   In fullscreen bilinear mode, `sharpness=35` is the default percentage of
   nearest-neighbor detail blended into the overworld. Set it from 0 to 100.
   Zero restores pure bilinear filtering. Menus keep their usual filtering.
@@ -240,9 +253,9 @@ PSP/GAME/NativeSoulSilver/SoulSilver.native.sav  <- created automatically on fir
 
 Then launch it from the PSP's Game menu. Keep the CPU at the default speed; the game sets 333 MHz itself.
 
-**Controls for standard builds** (see [FullDex controls](#fulldex-platinum-for-psp-experimental) for that build)
+**Controls for standard layout** (see [FullDex controls](#fulldex-platinum-for-psp-experimental) when using `layout=fulldex`)
 
-The PSP buttons map to the DS buttons (○ = A, ✕ = B, △ = X, □ = Y, L, START, SELECT, D-pad). In standard builds,
+The PSP buttons map to the DS buttons (○ = A, ✕ = B, △ = X, □ = Y, L, START, SELECT, D-pad). In the standard layout,
 R is reserved for stylus mode instead of being sent as the DS R button. In dual layout, the two DS screens share
 the PSP display, one large and one small:
 

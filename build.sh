@@ -4,6 +4,7 @@
 #   ./build.sh soulsilver --rom "path/to/SoulSilver.nds" [--dev]
 #   ./build.sh setup     (optional: check requirements and download the PSP toolchain now)
 #   Quality-of-life switches (all on by default): --no-instant-text --no-trade-evos --no-repel-prompt --no-forget-hms --no-move-buffs
+#   Platinum defaults to FullDex; choose another starting layout with --layout dual|single
 #   ./build.sh clean
 source "$(dirname "$0")/scripts/common.sh"
 
@@ -56,11 +57,11 @@ while [ $# -gt 0 ]; do
       ;;
     --layout)
       case "${2:-}" in
-        dual|single)
+        dual|single|fulldex)
           export PSPOKE_LAYOUT="$2"
           ;;
         *)
-          die "--layout takes dual or single"
+          die "--layout takes dual, single or fulldex"
           ;;
       esac
       shift 2
@@ -71,9 +72,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$GAME" = fulldex ] || [ "$GAME" = platinum-wide ]; then
-  export PSPOKE_FULLDEX=1 PSPOKE_LAYOUT=fulldex PSPOKE_DISPLAY="${PSPOKE_DISPLAY:-bilinear}"
-  GAME=platinum
+if [ "$GAME" = platinum ] || [ "$GAME" = soulsilver ]; then
+  export PSPOKE_LAYOUT="${PSPOKE_LAYOUT:-fulldex}"
 fi
 
 case "$GAME" in
@@ -93,7 +93,7 @@ case "$GAME" in
     NAME="Pokémon SoulSilver (US)"
     ;;
   *)
-    die "usage: ./build.sh platinum|fulldex|soulsilver --rom <file.nds> [--dev] [--no-instant-text] [--no-trade-evos] [--no-repel-prompt] [--no-forget-hms] [--no-move-buffs] [--display nearest|bilinear|integer] [--layout dual|single]   (or ./build.sh setup, ./build.sh clean)"
+    die "usage: ./build.sh platinum|soulsilver --rom <file.nds> [--dev] [--no-instant-text] [--no-trade-evos] [--no-repel-prompt] [--no-forget-hms] [--no-move-buffs] [--display nearest|bilinear|integer] [--layout dual|single|fulldex]   (or ./build.sh setup, ./build.sh clean)"
     ;;
 esac
 

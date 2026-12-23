@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "../shared/config.h"
 
 #ifndef PSP_NATIVE_MEMLOG
 #define PSP_NATIVE_MEMLOG 0
@@ -69,6 +70,13 @@ void PSPNativeMemLog(const char *fmt, ...)
  * anything newlib itself allocated. arena is how far the heap has grown. */
 extern unsigned PSPNativeStackHighWater(unsigned*);
 extern void PSPNativeRomFSStats(unsigned*,unsigned*,unsigned*,unsigned*) __attribute__((weak));
+static int FullDexModeEnabled(void)
+{
+    static int mode = -1;
+    if (mode < 0) mode = PSPokeLoadConfig(0).wideField;
+    return mode;
+}
+
 void PSPNativeMemReport(const char *tag)
 {
     struct mallinfo mi = mallinfo();
@@ -135,7 +143,11 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
     FullDexFieldResources((const char *)tmpl == gFieldMapTemplate);
 #endif
     const char *name = TemplateName(tmpl);
-#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
+    int logScene = !FullDexModeEnabled();
+#ifdef PSP_NATIVE_DEV
+    logScene = 1;
+#endif
+    if (logScene) {
     char tag[64];
     if (name) {
         snprintf(tag, sizeof(tag), "enter %s", name);
@@ -143,8 +155,8 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
         snprintf(tag, sizeof(tag), "enter app@%p", tmpl);
     }
     PSPNativeMemReport(tag);
+    }
 
-#endif
     // FullDex uses Platinum's character tables and per-field limits.
     // Retain the firmware dialog as an opt-in hardware fallback.
 #ifndef PSP_NATIVE_KEEP_DS_NAMING
@@ -174,7 +186,11 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
  * 128 KiB step, so it is an event log, not a per-frame log. */
 void PSPNativeMemPoll(void)
 {
-#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
+    int logHighWater = !FullDexModeEnabled();
+#ifdef PSP_NATIVE_DEV
+    logHighWater = 1;
+#endif
+    if (logHighWater) {
     static int step;
     struct mallinfo mi = mallinfo();
     int next = mi.uordblks / (128 * 1024);
@@ -182,7 +198,7 @@ void PSPNativeMemPoll(void)
         step = next;
         PSPNativeMemReport("heap high water");
     }
-#endif
+    }
 }
 
 /* --------------------------------------------------------------- fatalities
@@ -192,10 +208,10 @@ void PSPNativeMemPoll(void)
  * them, so the user can read native-memlog.txt off the memory stick afterwards. */
 void PSPNativeFatal(const char *what)
 {
-#ifdef PSPOKE_FULLDEX
-    extern void PSPPersistFatal(const char *);
-    PSPPersistFatal(what);
-#endif
+    if (FullDexModeEnabled()) {
+        extern void PSPPersistFatal(const char *);
+        PSPPersistFatal(what);
+    }
     PSPNativeMemLog("[FATAL] %s", what);
     PSPNativeMemReport("at fatal");
     abort();
@@ -206,6 +222,7 @@ void PSPNativeFatal(const char *what)
  * trainer data or write to the save. */
 void PSPTradeTrace(int phase)
 {
+    if (!FullDexModeEnabled()) return;
     static const char *const steps[] = {
         "send", "tube", "flyby", "wormhole", "receive ball",
         "reveal", "receive", "finishing", "complete"
@@ -221,7 +238,7 @@ void PSPTradeTrace(int phase)
 #include "../shared/config.h"
 int PSPTradeSkipAnimation(void)
 {
-    int skip = !PSPokeLoadConfig(0).tradeAnimation;
+    int skip = FullDexModeEnabled() && !PSPokeLoadConfig(0).tradeAnimation;
     if (skip) PSPTradeTrace(-2);
     return skip;
 }
@@ -241,6 +258,7 @@ static void persistDiagnostic(const char *path, const char *line)
 
 void PSPKeyboardTrace(const char *stage)
 {
+    if (!FullDexModeEnabled()) return;
     static char batch[1024];
     static unsigned used;
     char line[144];

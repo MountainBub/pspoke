@@ -1,22 +1,22 @@
 # pspoke.cfg reference
 
-This guide covers all eight settings in **FullDex Platinum v1.0.69**. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/FullDexPlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
+This guide covers Platinum settings. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/NativePlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
 
 Quit the game, edit the file in a plain text editor, save it and relaunch the game. Use lowercase, one `key=value` per line, without spaces, quotes or trailing comments. Keep each key only once. Back up your file before installing an update that includes a new copy.
 
-## Restore the release settings
+## Switch FullDex on or off
 
-The v1.0.69 ZIP includes these five lines. The other three settings are optional.
+Set `layout=fulldex` to enable FullDex, `layout=dual` to show both DS screens, or `layout=single` to show one
+original screen at a time.
 
 ```ini
-display=area
 layout=fulldex
-adhoc=on
-trade_animation=on
-pokemon_animations=on
 ```
 
-A fresh build with `./build.sh fulldex` normally writes `display=bilinear` and `layout=fulldex`. Local wireless play defaults to on even if the configuration file is missing. The defaults below describe what the game does **when a line is missing**.
+A fresh `./build.sh platinum` writes `layout=fulldex` by default. Pass `--layout dual` or `--layout single`
+to select another starting view.
+Local wireless play defaults to on even if the configuration file is missing. The defaults below describe what
+the game does **when a line is missing**.
 
 ## Screen and filtering
 
@@ -44,13 +44,15 @@ FullDex accepts a whole number from **0 to 100**. The default is **35**. This co
 
 | Value | Starting view |
 | --- | --- |
-| `fulldex` | Recommended for FullDex. Starts in single-screen mode with the build’s scene-specific widescreen layouts. The intro still shows both screens. |
-| `single` | Shows one DS screen at a time. In FullDex this selects the same starting layout as `fulldex`. |
-| `dual` | Shows both DS screens together, one large and one small. |
+| `fulldex` | Enables FullDex and starts in single-screen mode with scene-specific layouts. The intro still shows both screens. |
+| `single` | Shows one original DS screen at a time; FullDex is off. |
+| `dual` | Shows both DS screens together, one large and one small; FullDex is off. |
 
 Older files with `layout=wide` now use the FullDex single-screen layout. Replace that line with `layout=fulldex` and remove any `ui=original` line. FullDex handles screen proportions automatically.
 
-Without a layout line, FullDex starts in single-screen mode and standard Platinum starts dual. Changing this line cannot install another build’s features. In FullDex, **Select + L** switches screens and **Select + Triangle** toggles dual view during play.
+Without a layout line, FullDex is off and both screens are shown. Change this line between `dual` and `fulldex` to
+enable or disable FullDex without rebuilding. In FullDex, **Select + L** switches screens and
+**Select + Triangle** toggles dual view during play.
 
 ## Audio and text entry
 
@@ -104,6 +106,6 @@ For the two test modes, use separate game folders, different MAC addresses, netw
 
 ## Other builds
 
-SoulSilver shares the display filters and audio settings. Local builds default to `dual`. The SoulSilver v1.0.70 ZIP uses `display=area` and `layout=fulldex`. Use `layout=single` for a single original view or `layout=fulldex` for the experimental widescreen field camera, menu layouts and battle controls. Integer scaling disables the wider camera. Select + L changes screens. Select + Triangle toggles the dual view. Platinum-specific animation options do not port those animations to SoulSilver. Enabling ad hoc does not unlock missing SoulSilver multiplayer applications.
+SoulSilver shares the display filters and audio settings. Local builds default to `fulldex`; pass `--layout dual` or set `layout=dual` for the standard two-screen view. The SoulSilver v1.0.70 ZIP uses `display=area` and `layout=fulldex`. Use `layout=single` for a single original view or `layout=fulldex` for the experimental widescreen field camera, menu layouts and battle controls. Integer scaling disables the wider camera. Select + L changes screens. Select + Triangle toggles the dual view. Platinum-specific animation options do not port those animations to SoulSilver. Enabling ad hoc does not unlock missing SoulSilver multiplayer applications.
 
 The build script accepts `nearest`, `bilinear` and `integer` for `--display`. Set `area` or `dswide` in the configuration file.

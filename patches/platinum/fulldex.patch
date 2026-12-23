@@ -88,23 +88,29 @@
      switch (battleBag->currentState) {
 --- a/applications__rowan_intro__rowan_intro_app.c
 +++ b/applications__rowan_intro__rowan_intro_app.c
-@@ -2222,6 +2222,15 @@
+@@ -1,2 +1,3 @@
+ #include <nitro.h>
+ #include <string.h>
++extern int PSPNativeFullDexEnabled(void);
+@@ -2222,6 +2223,17 @@
          manager->state = RI_STATE_CONTROL_INFO_WAIT_INPUT;
          break;
      case RI_STATE_CONTROL_INFO_WAIT_INPUT:
 +        {
 +            extern void FullDexYesNo(void);
-+            FullDexYesNo();
-+            if (gSystem.pressedKeys & (PAD_BUTTON_A | PAD_BUTTON_B)) {
-+                manager->state = (gSystem.pressedKeys & PAD_BUTTON_A)
-+                    ? RI_STATE_CONTROL_INFO_FADE_OUT_START : RI_STATE_CONTROL_INFO_REPEAT;
-+                break;
++            if (PSPNativeFullDexEnabled()) {
++                FullDexYesNo();
++                if (gSystem.pressedKeys & (PAD_BUTTON_A | PAD_BUTTON_B)) {
++                    manager->state = (gSystem.pressedKeys & PAD_BUTTON_A)
++                        ? RI_STATE_CONTROL_INFO_FADE_OUT_START : RI_STATE_CONTROL_INFO_REPEAT;
++                    break;
++                }
 +            }
 +        }
          if (gSystem.pressedKeys) {
              manager->state = RI_STATE_CONTROL_INFO_DIALOGUE_USE_TOUCHSCREEN;
              break;
-@@ -2433,7 +2442,11 @@
+@@ -2433,7 +2446,11 @@
          }
          break;
      case RI_STATE_PKBL_WAIT_INPUT:
@@ -113,13 +119,13 @@
 +            extern void FullDexBall(void);
 +            FullDexBall();
 +        }
-+        if ((gSystem.pressedKeys & PAD_BUTTON_A) || RowanIntro_WasPokeballOpened()) {
++        if ((PSPNativeFullDexEnabled() && (gSystem.pressedKeys & PAD_BUTTON_A)) || RowanIntro_WasPokeballOpened()) {
              manager->animData.progressCounter = 0;
              manager->animDelayUpdateCounter = 0;
              {
 --- a/battle__battle_subscreen.c
 +++ b/battle__battle_subscreen.c
-@@ -838,10 +838,36 @@
+@@ -838,10 +838,38 @@
      { 0xFFFF, 0xFFFF },
  };
  
@@ -132,6 +138,8 @@
 +
 +static void PrepareNextCommand(FullDexSubscreen *ext)
 +{
++    extern int PSPNativeFullDexEnabled(void);
++    if (!PSPNativeFullDexEnabled()) return;
 +    static const int ids[] = { BattleStrings_Text_Fight, BattleStrings_Text_Bag,
 +        BattleStrings_Text_Pokemon, BattleStrings_Text_Run };
 +    static const TextColor colors[] = { TEXT_COLOR(1, 2, 3), TEXT_COLOR(4, 5, 6),
@@ -158,7 +166,7 @@
      btlSubscreen->activeMenuConfigIndex = -1;
  
      return btlSubscreen;
-@@ -965,6 +991,11 @@
+@@ -965,6 +993,11 @@
  
  void BattleSubscreen_Free(BattleSubscreen *btlSubscreen)
  {
@@ -170,7 +178,7 @@
      if (btlSubscreen->suppressActivationSfxPtr) {
          *btlSubscreen->suppressActivationSfxPtr = btlSubscreen->suppressActivationSfx;
      }
-@@ -1296,6 +1327,19 @@
+@@ -1296,6 +1329,19 @@
              buttonIndex = BattleSystem_MenuKeys(btlSubscreen);
              isKeyInput++;
          }
@@ -190,7 +198,7 @@
      }
  
      if (buttonIndex == 0xffffffff) {
-@@ -1463,37 +1507,46 @@
+@@ -1463,37 +1509,46 @@
      MessageLoader *msgLoader = BattleSystem_GetMessageLoader(btlSubscreen->battleSys);
      btlSubscreen->battlerType = battlerType;
  
@@ -267,7 +275,7 @@
  
      if (!(BattleSystem_GetBattleType(btlSubscreen->battleSys) & (BATTLE_TYPE_SAFARI | BATTLE_TYPE_PAL_PARK))) {
          Pokemon *partyMon = BattleSystem_GetPartyPokemon(btlSubscreen->battleSys, actionData->battler, actionData->partySlot);
-@@ -3097,6 +3150,8 @@
+@@ -3097,6 +3152,8 @@
  static void SysTask_PulseCursorHighlight(SysTask *unused, void *subscreen)
  {
      BattleSubscreen *btlSubscreen = subscreen;

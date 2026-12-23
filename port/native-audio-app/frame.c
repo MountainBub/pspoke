@@ -3,12 +3,14 @@
 #include <pspkernel.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../shared/config.h"
 #include <malloc.h>
 #ifndef PSP_NATIVE_PROBE_FRAMES
 #define PSP_NATIVE_PROBE_FRAMES 0
 #endif
 static unsigned frames;
 static unsigned long long start,last,gameUs,audioUs,renderUs;
+static int fullDexMode;
 extern void PSPNativeVBlankFrameComplete(void);
 extern void PSPNativeWMPump(void);
 extern unsigned long long PSPNativeVBlankIdleTake(void);
@@ -143,8 +145,9 @@ static void RideFrame(unsigned now,unsigned present){
 void PSPNativeFrameInit(void){
 #if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV)
  FILE *marker=fopen("ride-profile.txt","r");
- if(marker){profileRide=1;fclose(marker);}
+ if(marker){profileRide=PSPokeLoadConfig(0).wideField;fclose(marker);}
 #endif
+ fullDexMode=PSPokeLoadConfig(0).wideField;
  start=sceKernelGetSystemTimeWide();perf.winStart=start;int result=PSPNativeRenderInit();if(result){printf("[NATIVE] renderer init failed %d\n",result);abort();}if(PSPNativeRenderBegin())abort();PSPNativeMemReport("frame init");}
 void PSPNativeFrameComplete(void){
  PSPNativeWMPump();   /* wireless callbacks (services/wm_absent.c), between frames like the DS FIFO interrupt */
@@ -169,7 +172,7 @@ void PSPNativeFrameComplete(void){
  unsigned long long a=sceKernelGetSystemTimeWide();audioUs+=a-now;
 #ifdef PSPOKE_FULLDEX
  extern void FullDexLeaderCosts(unsigned,unsigned);
- if(last)FullDexLeaderCosts((unsigned)(now-last),(unsigned)(a-now));
+ if(fullDexMode && last)FullDexLeaderCosts((unsigned)(now-last),(unsigned)(a-now));
 #endif
  /* Fast-forward: SELECT+SQUARE (input.c) runs the game clock at 2x; sound stays real-time. ">>" in the corner while on
     (DEV builds keep their fps counter there instead). */

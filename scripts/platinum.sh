@@ -26,22 +26,15 @@ qol_header
 step qol-rebuild  bash -c "cd '$T/native-audio-app/overlays' && python3 rebuild_obj.py text.c applications/bag/main.c game_options.c item.c overlay006/repel_step_update.c pokemon.c move_table.c applications/pokemon_summary_screen/main.c battle_sub_menus/battle_party.c"
 log "Linking Platinum EBOOT (DEV=$DEV)"
 R="$T/native-stack-render"; A="$T/native-audio-app"
-# Rebuild both variants from pristine generated files when switching targets.
+# FullDex is included in every Platinum EBOOT and enabled by pspoke.cfg.
 O="$A/overlays"
-variant=platinum
-render_flags=()
-app_flags=()
+variant=fulldex
+render_flags=("RENDER_EXTRA=${RENDER_EXTRA:-} -DPSPOKE_FULLDEX")
+app_flags=("EXTRA_CFLAGS=${EXTRA_CFLAGS:-} -DPSPOKE_FULLDEX")
+step fulldex-g2d python3 "$ROOT/scripts/fulldex-g2d.py" "$T"
+app_flags+=("G2D_OBJS=fulldex_Animation.o fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o")
 folder=NativePlatinum
 title="Platinum (pspoke)"
-if [ "${PSPOKE_FULLDEX:-0}" = 1 ]; then
-  render_flags=("RENDER_EXTRA=${RENDER_EXTRA:-} -DPSPOKE_FULLDEX")
-  app_flags=("EXTRA_CFLAGS=${EXTRA_CFLAGS:-} -DPSPOKE_FULLDEX")
-  variant=fulldex
-  step fulldex-g2d python3 "$ROOT/scripts/fulldex-g2d.py" "$T"
-  app_flags+=("G2D_OBJS=fulldex_Animation.o fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o")
-  folder=FullDexPlatinum
-  title="FullDex Platinum (PSP)"
-fi
 # Restore every file touched by the previous layout before applying another.
 # Source names in the overlay build use "__" in place of "/".
 if [ "$variant" != platinum ] || done_ wide || done_ fulldex; then
@@ -71,9 +64,6 @@ cp -f "$ROOT/port/native-audio-app/overlays/overlay.c" "$A/overlays/"
 cp -f "$ROOT/port/native-audio-app/services/"romfs.c "$A/services/"
 rm -f "$A"/{frame,gameprof,input,main,memprobe,overlay,romfs}.o "$A/EBOOT.PBP" "$A/native-app.elf" "$A/PARAM.SFO"
 step plat-app      make -C "$A" PSP_EBOOT_TITLE="$title" "${app_flags[@]}" DEV="$DEV" $(art_args platinum "$A")
-OUT=$(dist_dir "$variant" "$DEV" "$folder"); mkdir -p "$OUT"; cp -f "$A/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-dual}" > "$OUT/pspoke.cfg"
-if [ "$variant" = fulldex ]; then
-  printf 'adhoc=on\npokemon_animations=on\n' >> "$OUT/pspoke.cfg"
-fi
+OUT=$(dist_dir platinum "$DEV" "$folder"); mkdir -p "$OUT"; cp -f "$A/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
 python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-$variant.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-$variant.json)"
 log "Done: $OUT/EBOOT.PBP"

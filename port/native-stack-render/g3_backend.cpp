@@ -94,6 +94,7 @@ static void DrawVertices(const GuVertex*v,unsigned count,bool copy);
 extern bool battleWide3D, fieldWide3D;
 extern int sceneWidth;
 extern "C" bool FullDexFieldActive();
+extern "C" int PSPNativeFullDexEnabled();
 // Platinum field props and characters use 16x16 four-colour shadow masks
 // with polygon opacity 9/31 and 18/31 respectively. Leave water, weather,
 // UI and battle effects on the normal translucent path.
@@ -105,7 +106,7 @@ static bool FieldShadow(const DeferredBatch &d){
 static bool drawingShadow,replayGlow;
 static unsigned gymDensity;
 static bool replayFog;
-extern "C" void FullDexGymFog(unsigned density){gymDensity=density;}
+extern "C" void FullDexGymFog(unsigned density){if(PSPNativeFullDexEnabled())gymDensity=density;}
 // 253 marks fogged opaque surfaces. Lit surfaces keep 255. Resolve
 // after translucent light cones, before menus and widescreen filtering.
 extern "C" void FullDexResolveGymFog(){
@@ -122,6 +123,7 @@ extern "C" void FullDexResolveGymFog(){
  sceGuDrawArray(GU_SPRITES,GU_COLOR_8888|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2,0,v);
 }
 extern "C" void FullDexParticlePass(int active){
+ if(!PSPNativeFullDexEnabled())return;
  G3SIM_FlushArray();
  particlePass=active!=0;
 }
@@ -131,7 +133,7 @@ static bool BrightParticle(unsigned color){
 }
 extern "C" unsigned PSPNativeRenderFrameCount();
 static unsigned evolutionGlowFrame=~0u;
-extern "C" void FullDexEvolutionGlow(){evolutionGlowFrame=PSPNativeRenderFrameCount();}
+extern "C" void FullDexEvolutionGlow(){if(PSPNativeFullDexEnabled())evolutionGlowFrame=PSPNativeRenderFrameCount();}
 #endif
 extern "C" void G3SIM_FlushDeferred(){
  if(!deferredN)return;

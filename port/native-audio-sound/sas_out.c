@@ -20,6 +20,7 @@
 #include <pspsascore.h>
 #include <pspthreadman.h>
 #include <string.h>
+#include "../shared/config.h"
 #include <stdio.h>
 
 static int software = 1;
@@ -413,6 +414,13 @@ static void ConfigureEnvelope(int v)
 static int SasThread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+#ifdef PSPOKE_SOULSILVER
+    const int fullDexOutput = 1;
+#else
+    const int fullDexOutput = PSPokeLoadConfig(0).wideField;
+#endif
+#endif
     u64 playTime = 0; u64 frac = 0; int started = 0;
 #if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
     extern int PSPNativeSuspending(void);
@@ -464,8 +472,10 @@ static int SasThread(SceSize args, void *argp)
             if (__sceSasCore(&s_core, s_grain)) st_coreErr++;
         }
 #if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
-        for (int i = 0; i < SAS_GRAIN * 2; i++)
-            s_grain[i] = FullDexOutput(s_grain[i]);
+        if (fullDexOutput) {
+            for (int i = 0; i < SAS_GRAIN * 2; i++)
+                s_grain[i] = FullDexOutput(s_grain[i]);
+        }
 #endif
         sceKernelDcacheWritebackInvalidateRange(s_grain, SAS_GRAIN * 2 * sizeof(short));
 #ifdef PSP_NATIVE_SAS_TRACE

@@ -618,12 +618,13 @@ static void ProcessCommandList(draw_msg_t *msg);
 static unsigned profileDepth;
 static unsigned profOuterN;
 #if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV) && !defined(PSP_NATIVE_G3_STATS) && !defined(PSP_NATIVE_G3_HWPROF)
-static constexpr bool sampleCommands = false;
+extern "C" int PSPNativeFullDexEnabled();
+static bool sampleCommands(){return !PSPNativeFullDexEnabled();}
 #else
-static constexpr bool sampleCommands = true;
+static bool sampleCommands(){return true;}
 #endif
 /* Timer syscalls are not free on hardware: sample one outer call in eight and scale. */
-void SIM_HandleG3Command(draw_msg_t *msg){bool outer=profileDepth++==0;if(outer)G3STAT_IMM(msg->type);bool sample=sampleCommands&&outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;SIM_HandleG3CommandImpl(msg);--profileDepth;if(sample){unsigned dt=(sceKernelGetSystemTimeLow()-t)*8;g3ProfUs+=dt;
+void SIM_HandleG3Command(draw_msg_t *msg){bool outer=profileDepth++==0;if(outer)G3STAT_IMM(msg->type);bool sample=sampleCommands()&&outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;SIM_HandleG3CommandImpl(msg);--profileDepth;if(sample){unsigned dt=(sceKernelGetSystemTimeLow()-t)*8;g3ProfUs+=dt;
 #ifdef PSP_NATIVE_G3_STATS
  if(msg->type!=DRAW_CMD_G3_CMD_LIST){g3CatUs[3]+=dt;g3CatN[3]++;}
 #endif

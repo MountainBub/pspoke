@@ -34,8 +34,8 @@ particle placement, and ownership and centred wraparound of weather BG2 tile lay
 g++ -std=c++17 tests/platinum/weather-sprites.cpp -o /tmp/weather-test && /tmp/weather-test
 ```
 
-For visual verification on a FullDex build, use the weather constants and the field effect dispatch
-table in the staged source rather than just the map's default weather. The overworld coverage includes:
+For visual verification, build Platinum with `--layout fulldex`. Use the weather constants and the field effect
+dispatch table in the staged source rather than just the map's default weather. The overworld coverage includes:
 
 * 0 clear, 1 cloudy, 2 rain, 3 heavy rain, 4 thunderstorm, 5 snow, 6 heavy snow, 7 blizzard.
 * 8 and 13 alternate clear conditions, 9 slow ashfall, 10 sandstorm, 11 hail, 12 spirits.
