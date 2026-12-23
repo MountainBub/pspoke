@@ -49,6 +49,8 @@ G3SIM_MatrixStack_t s_textureStack = {0};
 static G3SIM_Matrix_t currentProjectionMatrix = {0};
 static G3SIM_Matrix_t currentPositionMatrix = {0};
 static G3SIM_Matrix_t currentVectorMatrix = {0};
+// The mutable accessor and the two direct stack restores cover all writes.
+static bool vectorMayHaveChanged = true;
 static G3SIM_Matrix_t currentTextureMatrix = {0};
 
 static G3SIM_Matrix_t currentClipMatrix = {0};
@@ -220,6 +222,7 @@ static G3SIM_Matrix_t * getCurrentMatrix()
             return &currentPositionMatrix;
             break;
         case GX_MTXMODE_POSITION_VECTOR:
+            vectorMayHaveChanged = true;
             return &currentVectorMatrix;
             break;
         case GX_MTXMODE_TEXTURE:
@@ -618,37 +621,14 @@ void G3SIM_BoxTest(s16 x, s16 y, s16 z, s16 width, s16 height, s16 depth)
     return;
 }
 
-//Set the color
+// Expand a DS channel to the same range as the texture palette.
+// White particles often arrive as 30 after the emitter multiplies two 31s.
+static constexpr u8 Expand5(unsigned v) { return (v << 3) | (v >> 2); }
+static_assert(Expand5(0)==0 && Expand5(30)==247 && Expand5(31)==255);
+
 void G3SIM_Color(u16 color)
 {
-    u8 r;
-    u8 g;
-    u8 b;
-	r = color & 0b0000000000011111;
-    if(r == 31) {
-        r = 255;
-    } else {
-        r = r * 7;
-    }
-	g = (color >> 5) & 0b0000000000011111;
-    if(g == 31) {
-        g = 255;
-    } else {
-        g = g * 7;
-    }
-	b = (color >> 10) & 0b0000000000011111;
-    if(b == 31) {
-        b = 255;
-    } else {
-        b = b * 7;
-    }
-
-    //printf("Color: %d %d %d\n", r, g, b);
-    s_g3CurColor[0] = r;
-    s_g3CurColor[1] = g;
-    s_g3CurColor[2] = b;
-
-    return;
+    SIM_u16ToRGB(color, &s_g3CurColor[0], &s_g3CurColor[1], &s_g3CurColor[2]);
 }
 
 void G3SIM_DecodeTex4(u8* vramTex, u16* colorAddr, u8* out, u32 s, u32 t){
@@ -862,7 +842,7 @@ void G3SIM_DecodeTexA3I5(u8* vramTex, u16* colorAddr, u8* out, u32 s, u32 t)
 			texOffset++;
 			out[texOffset] = b;
 			texOffset++;
-			out[texOffset] = alpha * 8;
+			out[texOffset] = Expand5(alpha);
 			texOffset++;
             vramTex++;
         }
@@ -900,7 +880,7 @@ void G3SIM_DecodeTexA5I3(u8* vramTex, u16* colorAddr, u8* out, u32 s, u32 t)
 			texOffset++;
 			out[texOffset] = b;
 			texOffset++;
-			out[texOffset] = alpha*8;
+			out[texOffset] = Expand5(alpha);
 			texOffset++;
             vramTex++;
         }
@@ -944,6 +924,14 @@ void G3SIM_DecodeTexDirect(u8* vramTex, u8* out, u32 s, u32 t)
 
 void G3SIM_DiffAmb(u32 data)
 {
+    static u32 previous;
+    static bool valid;
+    if (valid && previous == data) {
+        if (data & 0x8000) memcpy(s_g3CurColor, s_g3DiffuseColor, 3);
+        return;
+    }
+    valid = true;
+    previous = data;
     s_lightGen++;
     u8 diffuseRed = (data & 0b11111);
     u8 diffuseGreen = (data & 0b1111100000) >> 5;
@@ -954,17 +942,17 @@ void G3SIM_DiffAmb(u32 data)
     u8 ambientBlue = (data & 0b1111100000000000000000000000000) >> 26;
 
     if(setVtxColor) {
-        s_g3CurColor[0] = diffuseRed << 3;
-        s_g3CurColor[1] = diffuseGreen << 3;
-        s_g3CurColor[2] = diffuseBlue << 3;
+        s_g3CurColor[0] = Expand5(diffuseRed);
+        s_g3CurColor[1] = Expand5(diffuseGreen);
+        s_g3CurColor[2] = Expand5(diffuseBlue);
     }
-    s_g3DiffuseColor[0] = diffuseRed << 3;
-    s_g3DiffuseColor[1] = diffuseGreen << 3;
-    s_g3DiffuseColor[2] = diffuseBlue << 3;
+    s_g3DiffuseColor[0] = Expand5(diffuseRed);
+    s_g3DiffuseColor[1] = Expand5(diffuseGreen);
+    s_g3DiffuseColor[2] = Expand5(diffuseBlue);
 
-    s_g3AmbientColor[0] = ambientRed << 3;
-    s_g3AmbientColor[1] = ambientGreen << 3;
-    s_g3AmbientColor[2] = ambientBlue << 3;
+    s_g3AmbientColor[0] = Expand5(ambientRed);
+    s_g3AmbientColor[1] = Expand5(ambientGreen);
+    s_g3AmbientColor[2] = Expand5(ambientBlue);
     return;
 }
 
@@ -988,6 +976,13 @@ void G3SIM_Identity()
 
 void G3SIM_LightColor(u32 data)
 {
+    static u32 previous[4];
+    static bool valid[4];
+    if (valid[data >> 30] && previous[data >> 30] == data) {
+        return;
+    }
+    valid[data >> 30] = true;
+    previous[data >> 30] = data;
     s_lightGen++;
     u8 lightRed = (data & 0b11111);
     u8 lightGreen = (data & 0b1111100000) >> 5;
@@ -995,14 +990,21 @@ void G3SIM_LightColor(u32 data)
     u8 lightNum = (data & 0b11000000000000000000000000000000) >> 30;
 
     // Should get us close but colors might not be 100% accurate
-    s_G3LightColor[lightNum][0] = lightRed << 3;
-    s_G3LightColor[lightNum][1] = lightGreen << 3;
-    s_G3LightColor[lightNum][2] = lightBlue << 3;
+    s_G3LightColor[lightNum][0] = Expand5(lightRed);
+    s_G3LightColor[lightNum][1] = Expand5(lightGreen);
+    s_G3LightColor[lightNum][2] = Expand5(lightBlue);
 }
 
 static float DecodeSignedFx10(unsigned bits){int v=bits&1023;if(v&512)v-=1024;return v*(1.0f/512.0f);}
 void G3SIM_LightVector(u32 data)
 {
+    static u32 previous[4];
+    static bool valid[4];
+    if (valid[data >> 30] && previous[data >> 30] == data) {
+        return;
+    }
+    valid[data >> 30] = true;
+    previous[data >> 30] = data;
     s_lightGen++;
     unsigned lightNum=data>>30;
     s_G3LightVector[lightNum][0]=DecodeSignedFx10(data);
@@ -1299,6 +1301,7 @@ void G3SIM_MtxPop(u8 num)
         
         //Copy to current position and vector matrix
         memcpy( &currentPositionMatrix, &curMtxStack->mtxs[curMtxStack->stackPtr], sizeof(G3SIM_Matrix_t));
+        vectorMayHaveChanged = true;
         memcpy( &currentVectorMatrix, &curMtxStack->mtxs[curMtxStack->stackPtr], sizeof(G3SIM_Matrix_t));
         calculateClipMatrix();
     }
@@ -1359,6 +1362,7 @@ void G3SIM_MtxRestore(u8 idx)
         G3SIM_MatrixStack_t * positionMtxStack = getPositionMatrixStack();
         G3SIM_MatrixStack_t * vectorMtxStack = getVectorMatrixStack();
         memcpy( &currentPositionMatrix, &positionMtxStack->mtxs[idx], sizeof(G3SIM_Matrix_t) );
+        vectorMayHaveChanged = true;
         memcpy( &currentVectorMatrix, &vectorMtxStack->mtxs[idx], sizeof(G3SIM_Matrix_t) );
         calculateClipMatrix();
     }
@@ -1375,6 +1379,9 @@ void G3SIM_MtxRestore(u8 idx)
     return;
 }
 
+#ifdef PSPOKE_FULLDEX
+extern "C" bool FullDexFieldActive();
+#endif
 void G3SIM_MtxScale(fx32 * scale)
 {
     fx32 s[3];
@@ -1384,6 +1391,17 @@ void G3SIM_MtxScale(fx32 * scale)
     s[2] = scale[2];
     
     G3SIM_Matrix_t * currentMatrix = getCurrentMatrix();
+#ifdef PSPOKE_FULLDEX
+    // Field model scale changes positions only. Scaling the direction
+    // matrix too multiplies the light/normal dot product by scale squared.
+    if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR && FullDexFieldActive()) {
+        for (int i=0;i<3;++i) if(s[i]!=FX32_ONE)
+            for(int j=0;j<3;++j)
+                currentPositionMatrix.nums[i][j]=FX_Mul(s[i],currentPositionMatrix.nums[i][j]);
+        calculateClipMatrix();
+        return;
+    }
+#endif
 #ifdef OPT_MATH_SCALE
     {
 #ifdef OPT_MATH_ORACLE
@@ -1500,7 +1518,10 @@ static NormalResult normalResults[256];static u32 normalResultEpoch=1;
 static void RefreshLightCache()
 {
     int mtxChanged = 0;
-    for(int i=0;i<3;i++) for(int j=0;j<3;j++) if(s_cacheVecMtx[i][j] != currentVectorMatrix.nums[i][j]) mtxChanged = 1;
+    if (vectorMayHaveChanged) {
+        vectorMayHaveChanged = false;
+        for(int i=0;i<3;i++) for(int j=0;j<3;j++) if(s_cacheVecMtx[i][j] != currentVectorMatrix.nums[i][j]) mtxChanged = 1;
+    }
     if(mtxChanged) {
         for(int i=0;i<3;i++) for(int j=0;j<3;j++) { s_cacheVecMtx[i][j] = currentVectorMatrix.nums[i][j]; s_fVecMtx[i][j] = FX_FX32_TO_F32(currentVectorMatrix.nums[i][j]); }
     }
@@ -1527,7 +1548,7 @@ static void RefreshLightCache()
 void G3SIM_Normal(u32 data)
 {
     if(!s_normTabInit) { for(int i=0;i<1024;i++) s_normTab[i] = DecodeSignedFx10(i); s_normTabInit = 1; }
-    RefreshLightCache();
+    if (vectorMayHaveChanged || s_lightCacheGen != s_lightGen) RefreshLightCache();
 #if PSP_NATIVE_NORMAL_RESULT_CACHE
     NormalResult&result=normalResults[(data*2654435761u)>>24];
     if(result.epoch==normalResultEpoch&&result.data==data&&result.flags==s_curPolygonAttr.lightFlag){memcpy(s_g3CurColor,result.color,3);return;}
@@ -1637,6 +1658,13 @@ void G3SIM_PolygonAttr(u32 data)
 
 void G3SIM_SpecEmi(u32 data)
 {
+    static u32 previous;
+    static bool valid;
+    if (valid && previous == data) {
+        return;
+    }
+    valid = true;
+    previous = data;
     s_lightGen++;
     u8 specularRed = (data & 0b11111);
     u8 specularGreen = (data & 0b1111100000) >> 5;
@@ -1646,13 +1674,13 @@ void G3SIM_SpecEmi(u32 data)
     u8 emissionBlue = (data & 0b1111100000000000000000000000000) >> 26;
 
     // Bit 15 selects the shininess table; it does not set current vertex RGB.
-    s_g3SpecularColor[0] = specularRed << 3;
-    s_g3SpecularColor[1] = specularGreen << 3;
-    s_g3SpecularColor[2] = specularBlue << 3;
+    s_g3SpecularColor[0] = Expand5(specularRed);
+    s_g3SpecularColor[1] = Expand5(specularGreen);
+    s_g3SpecularColor[2] = Expand5(specularBlue);
 
-    s_g3EmissionColor[0] = emissionRed << 3;
-    s_g3EmissionColor[1] = emissionGreen << 3;
-    s_g3EmissionColor[2] = emissionBlue << 3;
+    s_g3EmissionColor[0] = Expand5(emissionRed);
+    s_g3EmissionColor[1] = Expand5(emissionGreen);
+    s_g3EmissionColor[2] = Expand5(emissionBlue);
 }
 
 //SwapBuffers
@@ -2021,9 +2049,9 @@ static void NativeSubmitExact(G3SIM_FxVtx_t * fxVerts, int numVerts, const u8 * 
     // Truncate W to 24 bits (in place, as before)
     for(int i=0; i < numVerts; i++) fxVerts[i].w &= 0x00FFFFFF;
 
-    // Get the W size and remove the polygon if W is 0 (all four physical slots, as before)
+    // Get the W size and remove the polygon if W is 0
     u32 wsize = 0;
-    for(int i=0; i < 4; i++) {
+    for(int i=0; i < numVerts; i++) {
         u32 w = fxVerts[i].w;
         if(w == 0){
             addPolygon = FALSE;
@@ -2037,7 +2065,7 @@ static void NativeSubmitExact(G3SIM_FxVtx_t * fxVerts, int numVerts, const u8 * 
     }
     float zf[4];
     if(s_SIM_useWBuffer) {
-        for(int i=0; i < 4; i++) {
+        for(int i=0; i < numVerts; i++) {
             s32 w, wshifted;
             if(wsize < 16) {
                 w = fxVerts[i].w << (16-wsize);
@@ -2076,8 +2104,16 @@ static void NativeSubmitExact(G3SIM_FxVtx_t * fxVerts, int numVerts, const u8 * 
 }
 
 extern "C" void PSPNativeRawMode(int);
+// A perspective camera with near=0 gives clip Z == W. The GE would divide
+// both by W and lose all depth. Use the DS W-depth path for this projection.
+static bool UseRawTransform(){
+    const auto &p = currentProjectionMatrix.nums;
+    return PSP_NATIVE_GE_TRANSFORM && !(s_SIM_useWBuffer && p[2][3] != 0 &&
+        p[2][2] == p[2][3] && p[3][2] == 0 && p[3][3] == 0);
+}
+
 static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t * fxVerts,int numVerts,const u8 *order){
- ++hwPoly;bool raw=PSP_NATIVE_GE_TRANSFORM;for(int i=0;i<numVerts;i++)if(s_der[i].gen!=nativeMatrixGen||s_der[i].finished)raw=false;
+ ++hwPoly;bool raw=UseRawTransform();for(int i=0;i<numVerts;i++)if(s_der[i].gen!=nativeMatrixGen||s_der[i].finished)raw=false;
  if(!raw){++hwMixed;++g3NonRawSubmits;
 #if defined(OPT_MATH_LAZYFIN)&&defined(OPT_MATH_ORACLE)
   for(int i=0;i<numVerts;i++)NativeLazyCheck(i);
@@ -2092,6 +2128,9 @@ static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t * fxVerts,int numVerts,cons
    operations, expressed as slot copies/swaps that carry the derived data along). */
 extern "C" void G3SIM_VtxAssemble(s16 x, s16 y, s16 z)
 {
+    // Matrix commands update the position matrix before saving pending vertices.
+    // Resolve the clip matrix now so a bone change mid-polygon saves the old transform.
+    EnsureClipMatrix();
     NativeRawVtx(x, y, z);
     if (s_G3numInPoly == 0 || s_G3drawPoly == 1) {
         s_G3drawPoly = 0;
@@ -2135,7 +2174,7 @@ extern "C" void G3SIM_CaptureEntryState(G3GeomEntryState*s,unsigned deps){
  if(deps&G3DEP_TEXCOORD){s->transform=s_texImageParam.texCordTransform;
   if(s->transform==1)for(int i=0;i<4;i++){s->texMtx[i][0]=currentTextureMatrix.nums[i][0];s->texMtx[i][1]=currentTextureMatrix.nums[i][1];}}
 }
-extern "C" int G3SIM_EntryStateMatches(const G3GeomEntryState*s,unsigned deps){G3GeomEntryState c;G3SIM_CaptureEntryState(&c,deps);return memcmp(&c,s,sizeof c)==0;}
+extern "C" int G3SIM_EntryStateMatches(const G3GeomEntryState*s,unsigned deps){G3GeomEntryState c;G3SIM_CaptureEntryState(&c,deps);return G3FastEqual(&c,s,sizeof c);}
 extern "C" void G3SIM_CaptureSlots(G3SlotState*s){
 #ifdef OPT_MATH_LAZYFIN
  for(int i=0;i<4;i++)if(s_slotSnap[i]>=0){
@@ -2159,5 +2198,5 @@ extern "C" void G3SIM_RestoreSlots(const G3SlotState*s){
  for(int i=0;i<4;i++)s_slotSnap[i]=-1;
 #endif
 }
-extern "C" int G3SIM_ReplayEligible(){return PSP_NATIVE_GE_TRANSFORM;}
+extern "C" int G3SIM_ReplayEligible(){return UseRawTransform();}
 extern "C" void G3SIM_ReplayRawBegin(){EnsureClipMatrix();PSPNativeRawMatrix(&currentClipMatrix.nums[0][0],nativeMatrixGen);}

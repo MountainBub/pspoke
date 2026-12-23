@@ -18,3 +18,9 @@ void PSPNativeMemLog(const char *fmt, ...){
  if(fd>=0){started=1;sceIoWrite(fd,line,strlen(line));sceIoWrite(fd,"\n",1);sceIoClose(fd);}
 #endif
 }
+
+void PSPNativeFatal(const char *message){
+ PSPNativeMemLog("[FATAL] %s",message);
+ sceKernelExitGame();
+ for(;;)sceKernelSleepThread();
+}

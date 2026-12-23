@@ -15,3 +15,14 @@
  		break;
  	case GX_VRAM_BGEXTPLTT_0123_FG:
  	case GX_VRAM_BGEXTPLTT_01_F:
+--- a/libraries/sim7/src/snd/snd_channel.c
++++ b/libraries/sim7/src/snd/snd_channel.c
+@@ -278,7 +278,6 @@
+     #else
+     u32 reg = s_SIM_sndcnt[chNo];
+-    reg = ~(0b1111111 << 16);
++    reg &= ~(0x7Fu << 16);
+-
+     reg |= (pan << 16);
+     s_SIM_sndcnt[chNo] = reg;
+     #endif

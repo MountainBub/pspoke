@@ -31,7 +31,9 @@ BOOL FS_LoadOverlayImage(FSOverlayInfo *o){
  unsigned i=o->header.id;if(state[i])return FALSE;
  /* These SDK-owned module libraries have not yet received native reset sections. */
  if(i==4||i==18||i==60||i==66){PSPNativeMemLog("[OVERLAY] unsupported library lifetime for module %u",i);return FALSE;}
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
  PSPNativeMemLog("[OVERLAY] load id=%u",i);
+#endif
  struct Range*r=&ranges[i];memset(r->bss,0,r->bssEnd-r->bss);if(r->dataEnd!=r->data)memcpy(r->data,initialData[i],r->dataEnd-r->data);state[i]=1;return TRUE;
 }
 void FS_StartOverlay(FSOverlayInfo *o){

@@ -17,9 +17,9 @@ CXXFLAGS = $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fpermissive $(OPT_R
 CXX = psp-g++
 AR = psp-ar
 all: libnative-render-gu2d.a
-render-gu2d.o: render-gu2d.cpp
+render-gu2d.o: render-gu2d.cpp keyboard.h obj-page.h lighting.h weather-sprites.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
-g3_backend.o: g3_backend.cpp texture_cache.h g3_vtx.h g3_listcache.h
+g3_backend.o: g3_backend.cpp texture_cache.h g3_vtx.h g3_listcache.h lighting.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 frontend.o: frontend.cpp g3_vtx.h g3_listcache.h
 	$(CXX) $(CXXFLAGS) -c $< -o $@

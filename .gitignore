@@ -13,8 +13,29 @@ dist/
 __pycache__/
 .DS_Store
 _old/
+# Local editor, environment, and test-runner files.
+.vscode/
+.idea/
+.fleet/
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.tmp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+*.log
 # Your own XMB icon/background art (see art/README.md); not committed.
 art/*
 !art/README.md
-# Test fixtures are synthetic saves made in the emulator (no ROM data); see tests/README.md.
-!tests/fixtures/**/*.sav
+# Save-game fixtures are local-only; see tests/README.md.

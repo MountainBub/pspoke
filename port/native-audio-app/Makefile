@@ -13,10 +13,22 @@ CFLAGS += -DPSP_NATIVE_DEV
 GAME_PROF ?= 1
 endif
 CFLAGS += $(EXTRA_CFLAGS)
+ifneq ($(filter -DPSPOKE_FULLDEX,$(EXTRA_CFLAGS)),)
+OBJS := $(subst sas_out.o,fulldex_sas_out.o,$(OBJS))
+endif
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 RENDER_LIB ?= ../native-stack-render/libnative-render-gu2d.a
-LIBS = $(RENDER_LIB) -Wl,--start-group overlays/libplatinum-overlays.a overlays/libinternal-overlays.a ../native-probe/libnetwork-probe.a libsdk-filtered.a -Wl,--end-group -lstdc++ -lpsputility -lpsprtc -lpspwlan -lpspgu -lpsppower -lpspaudio -lpspsascore -lpspdebug -lpthread -lm
+LIBS = $(RENDER_LIB) $(G2D_OBJS) -Wl,--start-group overlays/libplatinum-overlays.a overlays/libinternal-overlays.a ../native-probe/libnetwork-probe.a libsdk-filtered.a -Wl,--end-group -lstdc++ -lpsputility -lpsprtc -lpspwlan -lpspnet_adhocctl -lpspnet_adhoc -lpspnet -lpspgu -lpsppower -lpspaudio -lpspsascore -lpspdebug -lpthread -lm
 LDFLAGS = -Wl,--gc-sections,-Map,native-app.map
+ifneq ($(filter -DPSPOKE_FULLDEX,$(EXTRA_CFLAGS)),)
+LDFLAGS += -Wl,--wrap=abort
+endif
+ifneq ($(filter -DPSPOKE_FULLDEX,$(EXTRA_CFLAGS)),)
+ifeq ($(DEV)$(GAME_PROF),0)
+CFLAGS += -DFULLDEX_RIDE_MAPS
+LDFLAGS += -Wl,--wrap=LandDataManager_Tick,--wrap=LandDataManager_RenderLoadedMaps,--wrap=NARC_ReadFile
+endif
+endif
 BUILD_PRX = 1
 PSP_LARGE_MEMORY = 1
 EXTRA_TARGETS = EBOOT.PBP
@@ -140,6 +152,9 @@ audio_channel.o: ../native-audio-sound/audio_channel.o
 
 audio_engine.o: ../native-audio-sound/audio_engine.o
 	/bin/cp -f $< $@
+fulldex_sas_out.o: ../native-audio-sound/sas_out.c ../shared/config.h
+	$(CC) $(CFLAGS) -DPSP_NATIVE_SAS -c $< -o $@
+
 sas_out.o: ../native-audio-sound/sas_out.o
 	/bin/cp -f $< $@
 
@@ -173,7 +188,9 @@ ctrdg_absent.o: services/ctrdg_absent.c
 	$(CC) $(CFLAGS) -c $< -o $@
 search_disabled.o: services/search_disabled.c
 	$(CC) $(CFLAGS) -c $< -o $@
-wm_absent.o: services/wm_absent.c
+ss_wm.o: services/wm_absent.c services/adhoc.h ../shared/config.h
+	$(CC) $(CFLAGS) -DPSPOKE_SOULSILVER -c $< -o $@
+wm_absent.o: services/wm_absent.c services/adhoc.h ../shared/config.h
 	$(CC) $(CFLAGS) -c $< -o $@
 # C versions of the SDK-port fx matrix stubs (shared with SoulSilver; scripts/platinum.sh weakens the archive copies).
 fx_mtx_native.o: ../soulsilver-native-core/nitromain-perf/fx_mtx_native.c

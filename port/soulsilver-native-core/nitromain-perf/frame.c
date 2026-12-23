@@ -1,3 +1,4 @@
+#include "../../shared/ss_scenes.h"
 #include <string.h>
 #include "native_render.h"
 #include <stdio.h>
@@ -39,9 +40,14 @@ void PSPNativeFrameInit(void){
  FILE *limitFile=fopen("probe-frame-limit.txt","r");if(limitFile){unsigned n;if(fscanf(limitFile,"%u",&n)!=1||!n||n>100000){puts("[SS-PROBE] invalid frame bound");abort();}fclose(limitFile);frameLimit=n;}
 #endif
  start=sceKernelGetSystemTimeWide();perf.winStart=start;int result=PSPNativeRenderInit();if(result){printf("[NATIVE] renderer init failed %d\n",result);abort();}if(PSPNativeRenderBegin())abort();}
+extern void PSPNativeWMPump(void);
 void PSPNativeFrameComplete(void){
+ PSPNativeWMPump();
  unsigned long long now=sceKernelGetSystemTimeWide();if(last)gameUs+=now-last;
- PSPNativeSoundAdvance(33333);unsigned long long a=sceKernelGetSystemTimeWide();audioUs+=a-now;
+ static unsigned long long lastAudio;
+ unsigned long long elapsed=lastAudio?now-lastAudio:33333;
+ lastAudio=now;
+ PSPNativeSoundAdvance(elapsed>66666?66666:(unsigned)elapsed);unsigned long long a=sceKernelGetSystemTimeWide();audioUs+=a-now;
  /* Fast-forward: SELECT+SQUARE (input.c) runs the game clock at 2x; sound stays real-time. ">>" in the corner while on
     (DEV builds keep their fps counter there instead). */
  {extern unsigned PSPNativeInputFastForwardToggles(void);extern void PSPNativeVBlankSetSpeed(unsigned);static int ff;
@@ -51,6 +57,8 @@ void PSPNativeFrameComplete(void){
 #endif
   }}
  unsigned keys;int mode,down,x,y;PSPNativeInputGetRenderState(&keys,&mode,&down,&x,&y);PSPNativeRenderSetInput(keys,mode,down,x,y);
+ {extern int SSNativeBattleSubmenu(void); extern void SSLayout(int,int);
+  if(SSNativeBattleSubmenu()) SSLayout(SSBottom,0);}
  int result=PSPNativeRenderPresentNoWait();if(result){printf("[NATIVE] unsupported renderer state %d\n",result);abort();}
 #ifdef PSP_NATIVE_FRAME_DUMP
  /* TEST ONLY (alpha-3D check): raw engine A, engine B and 3D RGBA buffers at chosen frames. */

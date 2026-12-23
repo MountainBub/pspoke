@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <nitro.h>
+#include "../../shared/save.h"
 #include <nnsys.h>
 #include <string.h>
 #pragma pack(push,4)
@@ -63,8 +64,7 @@ int main(int argc, char **argv){
  {int th=sceKernelCreateThread("cbthread",callbackThread,0x11,0xFA0,0,NULL);if(th>=0)sceKernelStartThread(th,0,NULL);}
  scePowerSetClockFrequency(333,333,166);
  if(!PSPNativeRomFS_SetPath("SoulSilver.nds")){puts("[SS-BOOT] invalid ROM path");return 1;}
- extern BOOL PSPNative_OpenBackup(const char *);
- if(!PSPNative_OpenBackup("SoulSilver.native.sav")){extern void PSPNativeMemLog(const char*,...);PSPNativeMemLog("[FATAL] SoulSilver.native.sav missing or unreadable next to the EBOOT");abort();}
+ if(!PSPokeOpenSave("SoulSilver.native.sav")){extern void PSPNativeMemLog(const char*,...);PSPNativeMemLog("[FATAL] SoulSilver.native.sav could not be opened or created");abort();}
  { extern void PSPNativeMemLog(const char*,...); PSPNativeMemLog("[SS-BOOT] native SoulSilver start (play=%d)", (int)PSP_NATIVE_PLAY); }
 #if !PSP_NATIVE_PLAY
  /* Diagnostic self-proofs (millions of checks): valuable in PPSSPP, seconds of
@@ -92,3 +92,4 @@ void PrintErrorMessageAndReset(void){puts("[SS-BOOT] fatal game error/reset");ab
 extern void *ssdata_unk_02037C94__021D4150;
 BOOL sub_02037D78(void){return ssdata_unk_02037C94__021D4150 != NULL;}
 
+#include "ss_layout.h"

@@ -21,6 +21,17 @@ u32 PM_ForceToPowerOff(void){puts("[NATIVE] DS power-off request unsupported on 
 #include <pspkernel.h>
 #include <psppower.h>
 static volatile unsigned resumeGen;
-static int PowerCallback(int unknown,int flags,void*common){(void)unknown;(void)common;if(flags&PSP_POWER_CB_RESUME_COMPLETE)resumeGen++;return 0;}
+static volatile int suspending;
+int PSPNativeSuspending(void){return suspending;}
+static int PowerCallback(int unknown,int flags,void*common){
+    (void)unknown;
+    (void)common;
+    if(flags & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_RESUMING)) suspending=1;
+    if(flags & PSP_POWER_CB_RESUME_COMPLETE){
+        resumeGen++;
+        suspending=0;
+    }
+    return 0;
+}
 void PSPNativeSuspendInit(void){int cb=sceKernelCreateCallback("pspoke_power",PowerCallback,NULL);if(cb>=0)scePowerRegisterCallback(0,cb);}
 int PSPNativeResumedSince(unsigned*seen){unsigned g=resumeGen;if(*seen==g)return 0;*seen=g;return 1;}

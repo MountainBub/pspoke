@@ -1,14 +1,13 @@
-/* sas_out.c - play the DS sound channels through the PSP's own voice mixer, sceSasCore (PSP_NATIVE_SAS).
+#include "../shared/config.h"
+/* sas_out.c - play the DS sound channels through software PCM or sceSasCore (PSP_NATIVE_SAS).
  *
  * The DS sound engine keeps running on the game thread exactly as in muted mode: the sequencer and
  * exchannel code write the 16 channel registers (s_SIM_*), and SIM_Audio_AdvanceChannelSilent advances
  * each channel's position and end flag arithmetically, so song timing never depends on this file.
  *
  * After every sound pump the game thread copies the 16 channel registers into a snapshot ring stamped
- * with DS time. The audio thread replays those snapshots onto 16 sceSas voices when its playback clock
- * reaches their DS time, asks sceSasCore to mix 256-sample grains at 44.1 kHz, and outputs them. On a
- * real PSP sceSasCore mixes on the Media Engine, so the main CPU only pays for sample conversion (done
- * once per distinct sample and cached) and this thread's bookkeeping.
+ * with DS time. The output thread replays the snapshots and mixes 256 stereo frames at 44.1 kHz.
+ * The software path controls pitch and loops directly. Set audio=sas in pspoke.cfg for sceSasCore.
  *
  * Sample conversion reproduces sim_audio.cpp exactly: PCM8 -> s16 (<<8), PCM16 as is, IMA-ADPCM decoded
  * with the same table/clamps and a loop point at nibble 2*loopStart (the decoder state saved there is
@@ -21,6 +20,9 @@
 #include <pspsascore.h>
 #include <pspthreadman.h>
 #include <string.h>
+#include <stdio.h>
+
+static int software = 1;
 
 extern void PSPNativeMemLog(const char *fmt, ...);
 extern u32 s_SIM_sndcnt[16];
@@ -57,7 +59,11 @@ static int s_audioCh = -1;
 
 /* stats for the card log */
 static u32 st_dropSnaps, st_keyOns, st_convBytes, st_cacheHits, st_cacheMiss, st_evict, st_decimated, st_pitchClamp, st_skipped, st_underfeed;
-static u32 st_threadUs, st_grains; static int st_peak; static u32 st_pitchClamp, st_hdrLogs;
+static u32 st_threadUs, st_grains;
+#ifdef PSP_NATIVE_SAS_TRACE
+static int st_peak;
+static u32 st_hdrLogs;
+#endif
 
 /* ---- converted-sample cache -------------------------------------------------------------------- */
 typedef struct SasSample {
@@ -142,7 +148,7 @@ static SasSample *GetSample(int type, const SasChan *c)
     for (int i = 0; i < CACHE_SLOTS; i++) {
         SasSample *s = &s_cache[i];
         if (!s->used || s->type != type) continue;
-        if (s->minPeriod > period) continue;   /* built for a lower top pitch: would need more halving */
+        if (!software && s->minPeriod > period) continue;   /* built for a lower top pitch: would need more halving */
         if (type <= 2 ? (s->src == c->sad && s->srcLen == total && s->hash == hash && (s->loop >= 0) == (looping != 0))
                       : (type == 4 || s->duty == duty)) {
             s->lastUse = ++s_useClock; st_cacheHits++; return s;
@@ -161,7 +167,7 @@ static SasSample *GetSample(int type, const SasChan *c)
     u8 shiftDown = 0; u32 outCount = count;
     while (outCount > PCM_MAX_SAMPLES) { outCount = (outCount + 1) / 2; shiftDown++; }
     /* sceSas pitch tops out at 4x: very high DS sample rates also need halving (each halving halves the pitch needed). */
-    while (shiftDown < 6 && ((u64)DS_CLOCK * PSP_SAS_PITCH_BASE >> shiftDown) / ((u64)SAS_RATE * period) > PSP_SAS_PITCH_MAX) {
+    while (!software && shiftDown < 6 && ((u64)DS_CLOCK * PSP_SAS_PITCH_BASE >> shiftDown) / ((u64)SAS_RATE * period) > PSP_SAS_PITCH_MAX) {
         if (outCount <= 64) break;
         outCount = (outCount + 1) / 2; shiftDown++;
     }
@@ -216,9 +222,7 @@ static SasSample *GetSample(int type, const SasChan *c)
             else          { lfsr >>= 1; out[j] = 0x7FFF; }
         }
     }
-    /* sceSasCore mixes on the Media Engine, which reads this buffer straight from RAM: flush the CPU data cache
-       first, or it can read stale bytes (static or silence on hardware, fine in emulators). */
-    sceKernelDcacheWritebackRange(out, outCount * sizeof(short));
+    if (!software) sceKernelDcacheWritebackRange(out, outCount * sizeof(short));
     slot->used = 1; slot->type = (u8)type; slot->duty = (u8)duty; slot->shiftDown = shiftDown; slot->minPeriod = minPeriod;
     slot->src = c->sad; slot->srcLen = total; slot->hash = hash;
     slot->data = out; slot->count = outCount; slot->loop = loop >= 0 ? (int)(loop >> shiftDown) : -1;
@@ -257,12 +261,98 @@ static void VolumeFor(u32 cnt, int *l, int *r)
     *l = lv; *r = rv;
 }
 
+// Q15 covers the longest cached sample (65536 frames) and leaves room
+// for a pitch step beyond its end. Keep fractional overshoot on every loop.
+#define PHASE_ONE 32768u
+static u32 phase[16], stepQ15[16];
+
+static u32 SoftwareStep(u16 timer, u8 shift)
+{
+    u64 divisor = (u64)SAS_RATE * (65536u - timer) << shift;
+    return (u32)(((u64)DS_CLOCK * PHASE_ONE + divisor / 2) / divisor);
+}
+
+static void ApplySoftwareChannel(int v, const SasChan *c, int type, int enabled)
+{
+    SasSample *s = s_voiceSample[v];
+    int restart = !s_cur[v].keyed || c->gen != s_cur[v].gen;
+    if (!enabled) {
+        s_voiceSample[v] = NULL;
+        s_cur[v].keyed = 0;
+    } else {
+        if (restart) {
+            s_voiceSample[v] = NULL;
+            s = s_voiceSample[v] = GetSample(type, c);
+            phase[v] = 0;
+            s_cur[v].keyed = 1;
+            if (s) st_keyOns++; else st_skipped++;
+        }
+        if (s && (restart || c->tmr != s_cur[v].tmr))
+            stepQ15[v] = SoftwareStep(c->tmr, s->shiftDown);
+        if (restart || c->cnt != s_cur[v].cnt)
+            VolumeFor(c->cnt, &s_cur[v].vl, &s_cur[v].vr);
+    }
+    s_cur[v].gen = c->gen;
+    s_cur[v].cnt = c->cnt;
+    s_cur[v].tmr = c->tmr;
+}
+
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+// Boost the final stereo mix by 3.5 dB. Compress peaks above half
+// scale so the loudest sounds still fit in signed 16-bit PCM.
+static inline short FullDexOutput(short sample)
+{
+    int level = sample < 0 ? -(int)sample : sample;
+    level = level <= 16384 ? level + (level >> 1) : 16384 + (level >> 1);
+    return (short)(sample < 0 ? -level : level);
+}
+#endif
+
+static void MixSoftware(short *out)
+{
+    s32 mix[SAS_GRAIN * 2] = {0};
+    for (int v = 0; v < 16; v++) {
+        const SasSample *s = s_voiceSample[v];
+        if (!s) continue;
+        const u32 end = s->count * PHASE_ONE;
+        const int loop = s->loop >= 0 && (u32)s->loop < s->count ? s->loop : -1;
+        u32 pos = phase[v], step = stepQ15[v];
+        int left = s_cur[v].vl, right = s_cur[v].vr;
+        for (int i = 0; i < SAS_GRAIN; i++) {
+            if (pos >= end) {
+                if (loop < 0) {
+                    // Stay keyed until a new note arrives, even if the next
+                    // snapshot still has this one-shot channel enabled.
+                    s_voiceSample[v] = NULL;
+                    break;
+                }
+                u32 span = end - (u32)loop * PHASE_ONE;
+                pos -= span;
+                if (pos >= end) pos = end - span + (pos - end) % span;
+            }
+            u32 index = pos >> 15;
+            int a = s->data[index];
+            int b = index + 1 < s->count ? s->data[index + 1] : loop < 0 ? 0 : s->data[loop];
+            int sample = a + (((b - a) * (int)(pos & (PHASE_ONE - 1))) >> 15);
+            mix[2*i] += sample * left;
+            mix[2*i+1] += sample * right;
+            pos += step;
+        }
+        phase[v] = pos;
+    }
+    for (int i = 0; i < SAS_GRAIN * 2; i++) {
+        int sample = mix[i] >> 12;
+        out[i] = sample < -32768 ? -32768 : sample > 32767 ? 32767 : sample;
+    }
+}
+
 static void ApplyChannel(int v, const SasChan *c)
 {
     int en = (int)((c->cnt >> 31) & 1);
     int fmt = (c->cnt >> 29) & 3, type = fmt;
     if (fmt == 3) { if (v >= 14) type = 4; else if (v >= 8) type = 3; else en = 0; }
 
+    if (software) { ApplySoftwareChannel(v, c, type, en); return; }
     if (en && (c->gen != s_cur[v].gen || !s_cur[v].keyed)) {
         SasSample *s = GetSample(type, c);
         if (s) {
@@ -274,9 +364,13 @@ static void ApplyChannel(int v, const SasChan *c)
             int rt = __sceSasSetPitch(&s_core, v, pitch);
             int rv = __sceSasSetVolume(&s_core, v, l, r, 0, 0);
             int rk = __sceSasSetKeyOn(&s_core, v);
+#ifdef PSP_NATIVE_SAS_TRACE
             if (type <= 2 && st_hdrLogs < 10) { const u8 *h = c->sad - 12; u16 hrate = (u16)(h[2] | (h[3] << 8)), htimer = (u16)(h[4] | (h[5] << 8)), hls = (u16)(h[6] | (h[7] << 8)); u32 hll = (u32)h[8] | ((u32)h[9] << 8) | ((u32)h[10] << 16) | ((u32)h[11] << 24);
                 PSPNativeMemLog("[AUDIO-SAS] hdr v=%d fmt=%u loopflag=%u rate=%u timer=%u rate*timer=%u loopStart=%u loopLen=%u | chan period=%u pnt=%u len=%u", v, h[0], h[1], hrate, htimer, (u32)hrate * htimer, hls, hll, 0x10000u - c->tmr, c->pnt, c->len); st_hdrLogs++; }
             if (st_keyOns < 12 || rp < 0 || rt < 0 || rv < 0 || rk < 0)
+#else
+            if (rp < 0 || rt < 0 || rv < 0 || rk < 0)
+#endif
                 PSPNativeMemLog("[AUDIO-SAS] keyon v=%d type=%d count=%u loop=%d pitch=%d vol=%d/%d rc pcm=%08x pitch=%08x vol=%08x key=%08x", v, type, s->count, s->loop, pitch, l, r, rp, rt, rv, rk);
             s_cur[v].keyed = 1; s_cur[v].pitch = pitch; s_cur[v].vl = l; s_cur[v].vr = r;
             st_keyOns++;
@@ -320,8 +414,22 @@ static int SasThread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
     u64 playTime = 0; u64 frac = 0; int started = 0;
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+    extern int PSPNativeSuspending(void);
+    extern int PSPNativeResumedSince(unsigned *);
+    unsigned generation = 0;
+    int recovering = 0;
+#endif
     const u64 grainNum = (u64)SAS_GRAIN * SYS_CLOCK;    /* snapshot-clock units per grain = grainNum / SAS_RATE */
     for (;;) {
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+        while (PSPNativeSuspending()) sceKernelDelayThread(10000);
+        if (PSPNativeResumedSince(&generation)) {
+            recovering = 1;
+            started = 0;
+            frac = 0;
+        }
+#endif
         u32 t0 = sceKernelGetSystemTimeLow();
         u32 w = s_snapW, r = s_snapR;
         if (!started && w != r) {
@@ -349,21 +457,41 @@ static int SasThread(SceSize args, void *argp)
             }
         }
         static int gi; short *s_grain = s_grainBuf[gi ^= 1];
-        sceKernelDcacheInvalidateRange(s_grain, SAS_GRAIN * 2 * sizeof(short));
-        { int rc = __sceSasCore(&s_core, s_grain); if (rc) st_coreErr++; }
+        if (software) {
+            MixSoftware(s_grain);
+        } else {
+            sceKernelDcacheInvalidateRange(s_grain, SAS_GRAIN * 2 * sizeof(short));
+            if (__sceSasCore(&s_core, s_grain)) st_coreErr++;
+        }
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+        for (int i = 0; i < SAS_GRAIN * 2; i++)
+            s_grain[i] = FullDexOutput(s_grain[i]);
+#endif
         sceKernelDcacheWritebackInvalidateRange(s_grain, SAS_GRAIN * 2 * sizeof(short));
+#ifdef PSP_NATIVE_SAS_TRACE
         { static u32 g; int pk = 0; for (int i = 0; i < SAS_GRAIN * 2; i++) { int a = s_grain[i] < 0 ? -s_grain[i] : s_grain[i]; if (a > pk) pk = a; }
           if (pk > st_peak) st_peak = pk;
-          if ((++g % 344) == 0) { int h[32]; __sceSasGetAllEnvelopeHeights(&s_core, h); int keyed = 0; for (int v = 0; v < 16; v++) keyed += s_cur[v].keyed;
+          if ((++g % 344) == 0) { int h[32]={0}; if (!software) __sceSasGetAllEnvelopeHeights(&s_core, h); int keyed = 0; for (int v = 0; v < 16; v++) keyed += s_cur[v].keyed;
             PSPNativeMemLog("[AUDIO-SAS] grain %u peak %d keyed %d env0 %08x env1 %08x env2 %08x env3 %08x", g, st_peak, keyed, h[0], h[1], h[2], h[3]); st_peak = 0; } }
+#endif
         frac += grainNum; playTime += frac / SAS_RATE; frac %= SAS_RATE;
         st_threadUs += sceKernelGetSystemTimeLow() - t0; st_grains++;
-        sceAudioOutputPannedBlocking(s_audioCh, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, s_grain);
+        int rc = sceAudioOutputPannedBlocking(s_audioCh, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, s_grain);
+#if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
+        if (rc >= 0) recovering = 0;
+        else if (recovering && !PSPNativeSuspending()) {
+            // Reclaim only our previous channel if firmware dropped it.
+            sceAudioChReserve(s_audioCh, SAS_GRAIN, PSP_AUDIO_FORMAT_STEREO);
+        }
+#endif
+        // Failed blocking writes return immediately. Yield so the utility
+        // and power callback can run even while audio is unavailable.
+        if (rc < 0) sceKernelDelayThread(10000);
     }
     return 0;
 }
 
-int PSPNativeSasInit(void)
+static int InitSasVoices(void)
 {
     int rc = sceUtilityLoadModule(PSP_MODULE_AV_AVCODEC);
     if (rc < 0 && rc != (int)0x80020139) PSPNativeMemLog("[AUDIO-SAS] load AVCODEC %08x", rc);
@@ -372,13 +500,20 @@ int PSPNativeSasInit(void)
     rc = __sceSasInit(&s_core, SAS_GRAIN, 16, PSP_SAS_OUTPUTMODE_STEREO, SAS_RATE);
     if (rc < 0) { PSPNativeMemLog("[AUDIO-SAS] __sceSasInit failed %08x", rc); return -1; }
     for (int v = 0; v < 16; v++) ConfigureEnvelope(v);
+    return 0;
+}
+
+int PSPNativeSasInit(void)
+{
+    software = PSPokeLoadConfig(0).pcm;
+    if (!software && InitSasVoices() < 0) software = 1;
     s_audioCh = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, SAS_GRAIN, PSP_AUDIO_FORMAT_STEREO);
     if (s_audioCh < 0) { PSPNativeMemLog("[AUDIO-SAS] sceAudioChReserve failed %08x", s_audioCh); return -1; }
     s_thread = sceKernelCreateThread("native_sas_out", SasThread, 0x11, 0x4000, PSP_THREAD_ATTR_USER, NULL);
     if (s_thread < 0) { PSPNativeMemLog("[AUDIO-SAS] thread create failed %08x", s_thread); sceAudioChRelease(s_audioCh); return -1; }
     sceKernelStartThread(s_thread, 0, NULL);
     s_ready = 1;
-    PSPNativeMemLog("[AUDIO-SAS] ready: sceSasCore 16 voices, grain %d @ %d Hz, audio ch %d", SAS_GRAIN, SAS_RATE, s_audioCh);
+    PSPNativeMemLog("[AUDIO-SAS] ready: %s 16 voices, grain %d @ %d Hz, audio ch %d", software ? "PCM" : "sceSasCore", SAS_GRAIN, SAS_RATE, s_audioCh);
     return 0;
 }
 

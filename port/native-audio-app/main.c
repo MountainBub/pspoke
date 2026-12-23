@@ -1,6 +1,8 @@
 #include <nitro.h>
 #include <pspkernel.h>
 #include <psppower.h>
+#include <pspiofilemgr.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 PSP_MODULE_INFO("Native Platinum application",0,0,1);
@@ -27,15 +29,51 @@ extern void WIN_Init_sTexPlttStartAddrTable(void);
 extern void PSPNativeFrameInit(void);
 extern BOOL PSPNativeOverlay_Init(void);
 extern BOOL PSPNativeRomFS_SetPath(const char *path);
-extern BOOL PSPNative_OpenBackup(const char *path);
+#include "../shared/save.h"
 static int exitCallback(int a,int b,void*c){sceKernelExitGame();return 0;}
 static int callbackThread(SceSize args,void*argp){int cb=sceKernelCreateCallback("exit",exitCallback,NULL);sceKernelRegisterExitCallback(cb);{extern void PSPNativeSuspendInit(void);PSPNativeSuspendInit();}sceKernelSleepThreadCB();return 0;}
-int main(void){
+#include <pspdebug.h>
+#include <pspctrl.h>
+#include <pspdisplay.h>
+#include <psploadexec.h>
+static char launchPath[512];
+// A DS communication reset cannot resume an arbitrary overlay. Leave
+// the save alone and let the player decide when to relaunch the EBOOT.
+void PSPNativeCommunicationRecovery(void){
+ extern void PSPNativeRenderShutdown(void);
+ extern void PSPNativeMemLog(const char*,...);
+ PSPNativeMemLog("[ADHOC] recovery screen");
+ PSPNativeRenderShutdown();
+ pspDebugScreenInit();
+ pspDebugScreenSetXY(5,11);
+ pspDebugScreenPrintf("Communication lost. The session could not continue.");
+ pspDebugScreenSetXY(5,14);
+ pspDebugScreenPrintf("Unsaved progress will be lost.");
+ pspDebugScreenSetXY(5,16);
+ pspDebugScreenPrintf("Press X to restart the game or HOME to quit.");
+ int released=0;
+ for(;;){
+  SceCtrlData pad={0};
+  sceDisplayWaitVblankStart();
+  sceCtrlPeekBufferPositive(&pad,1);
+  if(!(pad.Buttons&PSP_CTRL_CROSS)){released=1;continue;}
+  if(!released)continue;
+  released=0;
+  struct SceKernelLoadExecParam param={sizeof(param),strlen(launchPath)+1,launchPath,"game"};
+  int rc=launchPath[0]?sceKernelLoadExec(launchPath,&param):-1;
+  PSPNativeMemLog("[ADHOC] reload failed %08x",rc);
+  pspDebugScreenSetXY(5,19);
+  pspDebugScreenPrintf("Restart unavailable. Press HOME and reopen the game.");
+ }
+}
+int main(int argc,char **argv){
+ if(argc>0 && argv && argv[0] && strlen(argv[0])<sizeof launchPath)
+  strcpy(launchPath,argv[0]);
  {int th=sceKernelCreateThread("cbthread",callbackThread,0x11,0xFA0,0,NULL);if(th>=0)sceKernelStartThread(th,0,NULL);}
  scePowerSetClockFrequency(333,333,166);
  if(!PSPNativeOverlay_Init())return 1;
  PSPNativeRomFS_SetPath("Platinum.nds");
- if(!PSPNative_OpenBackup("Platinum.native.sav")){printf("[NATIVE-APP] backup missing or invalid; refusing to modify another save\n");return 1;}
+ if(!PSPokeOpenSave("Platinum.native.sav")){printf("[NATIVE-APP] cannot open or create Platinum.native.sav\n");return 1;}
  {
   extern void PSPNativeMemLog(const char*,...);
   int before=sceKernelMaxFreeMemSize(),total=sceKernelTotalFreeMemSize();

@@ -34,7 +34,7 @@
 #define CARD_GetRomHeader SSRaw_CARD_GetRomHeader
 #define CARD_Init SSRaw_CARD_Init
 #define CARD_IsPulledOut SSRaw_CARD_IsPulledOut
-static char romPath[512]="Platinum.nds";
+static char romPath[512]="SoulSilver.nds";
 static FSArchive archive;
 static unsigned char header[512] __attribute__((aligned(4)));
 static unsigned char *tables,*fat,*fnt;
@@ -51,6 +51,12 @@ static FILE *romStream;
 #define OPT_ROM_CACHE 1
 #define ROM_CACHE_BLOCK  0x4000u
 #define ROM_CACHE_BLOCKS 32
+#include "../../shared/rom_read.h"
+static FILE *OpenRomStream(void){
+ FILE *stream=fopen(romPath,"rb");
+ if(stream)setvbuf(stream,NULL,_IOFBF,ROM_CACHE_BLOCK);
+ return stream;
+}
 static unsigned char romCache[ROM_CACHE_BLOCKS][ROM_CACHE_BLOCK] __attribute__((aligned(16)));
 static u32 romCacheTag[ROM_CACHE_BLOCKS];
 static u32 romCacheLen[ROM_CACHE_BLOCKS];
@@ -68,16 +74,12 @@ static s32 RomCachedRead(u32 pos,void*dst,u32 len){
   if(slot<0){
    slot=0;for(int i=1;i<ROM_CACHE_BLOCKS;i++)if(romCacheLRU[i]<romCacheLRU[slot])slot=i;
    u32 want=ROM_CACHE_BLOCK;if((uint64_t)base+want>romSize)want=romSize>base?romSize-base:0;
-   /* SS's original read cleared the stream's sticky EOF/error flag before EVERY read; dropping that made a
-      short fread cache a zero-length block and silenced the sound banks on hardware. Clear it here. */
-   {static unsigned seen;extern int PSPNativeResumedSince(unsigned*);
-    if(PSPNativeResumedSince(&seen)){FILE*s=fopen(romPath,"rb");if(s){fclose(romStream);romStream=s;}else{romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}}}
-   clearerr(romStream);
-   if(fseek(romStream,(long)base,SEEK_SET)){romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}
-   size_t got=want?fread(romCache[slot],1,want,romStream):0;
-   /* Error OR unexpected short read: never cache a poisoned block (want is clamped at the ROM end). */
-   if(want&&(ferror(romStream)||got!=want)){clearerr(romStream);romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}
-   romCacheTag[slot]=base;romCacheLen[slot]=(u32)got;
+   static unsigned seen;
+   extern int PSPNativeResumedSince(unsigned*);
+   romCacheTag[slot]=CACHE_EMPTY;
+   if(!FillRomBlock(&romStream,OpenRomStream,romCache[slot],base,want,1,PSPNativeResumedSince(&seen)))
+       return done?(s32)done:-1;
+   romCacheTag[slot]=base;romCacheLen[slot]=want;
   }
   romCacheLRU[slot]=++romCacheClock;
   u32 off=p-base;
@@ -181,7 +183,7 @@ s32 FS_ReadFile(FSFile*f,void*dst,s32 len){
     streamPos unknown (every RomCachedRead miss fseeks anyway). */
  { s32 n=RomCachedRead(f->prop.file.pos,dst,(u32)len); streamPos=0xffffffffu;
    if(n<0){f->error=FS_RESULT_FAILURE;return -1;}
-   f->prop.file.pos+=(u32)n; f->error=FS_RESULT_SUCCESS; return n; }
+   f->prop.file.pos+=(u32)n; f->error=n==len?FS_RESULT_SUCCESS:FS_RESULT_FAILURE; return n; }
 #else
  {static unsigned seen;extern int PSPNativeResumedSince(unsigned*);if(PSPNativeResumedSince(&seen)){FILE*s=fopen(romPath,"rb");if(s){fclose(romStream);romStream=s;streamPos=0xffffffffu;}else{f->error=FS_RESULT_FAILURE;return -1;}}}
  clearerr(romStream);

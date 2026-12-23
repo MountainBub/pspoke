@@ -128,7 +128,14 @@ extern const void *PSPNativeNamingOskTemplate(int heapID);
 
 void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
 {
+#ifdef PSPOKE_FULLDEX
+    extern void FullDexBootPair(int);
+    FullDexBootPair(tmpl == gOpeningCutsceneAppTemplate || tmpl == gTitleScreenAppTemplate);
+    extern void FullDexFieldResources(int);
+    FullDexFieldResources((const char *)tmpl == gFieldMapTemplate);
+#endif
     const char *name = TemplateName(tmpl);
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
     char tag[64];
     if (name) {
         snprintf(tag, sizeof(tag), "enter %s", name);
@@ -137,16 +144,22 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
     }
     PSPNativeMemReport(tag);
 
-    /* The one screen that kills real hardware. Every naming context in the
-     * game - player, rival, nickname, PC box, Pal Pad, group - reaches it
-     * through this call, so substituting here covers all of them at once. */
-    if ((const char *)tmpl == gNamingScreenAppTemplate) {
-#ifndef PSP_NATIVE_KEEP_DS_NAMING
-        const void *sub = PSPNativeNamingOskTemplate(heapID);
-        PSPNativeMemLog("[OSK] substituting PSP keyboard for gNamingScreenAppTemplate");
-        return __real_ApplicationManager_New(sub, args, heapID);
 #endif
+    // FullDex uses Platinum's character tables and per-field limits.
+    // Retain the firmware dialog as an opt-in hardware fallback.
+#ifndef PSP_NATIVE_KEEP_DS_NAMING
+    if ((const char *)tmpl == gNamingScreenAppTemplate) {
+#ifdef PSPOKE_FULLDEX
+        extern int FullDexFirmwareKeyboard(void);
+        if (FullDexFirmwareKeyboard())
+#endif
+        {
+            const void *sub = PSPNativeNamingOskTemplate(heapID);
+            PSPNativeMemLog("[OSK] using PSP keyboard");
+            return __real_ApplicationManager_New(sub, args, heapID);
+        }
     }
+#endif
 
     {
         void *r = __real_ApplicationManager_New(tmpl, args, heapID);
@@ -161,6 +174,7 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
  * 128 KiB step, so it is an event log, not a per-frame log. */
 void PSPNativeMemPoll(void)
 {
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
     static int step;
     struct mallinfo mi = mallinfo();
     int next = mi.uordblks / (128 * 1024);
@@ -168,6 +182,7 @@ void PSPNativeMemPoll(void)
         step = next;
         PSPNativeMemReport("heap high water");
     }
+#endif
 }
 
 /* --------------------------------------------------------------- fatalities
@@ -177,7 +192,115 @@ void PSPNativeMemPoll(void)
  * them, so the user can read native-memlog.txt off the memory stick afterwards. */
 void PSPNativeFatal(const char *what)
 {
+#ifdef PSPOKE_FULLDEX
+    extern void PSPPersistFatal(const char *);
+    PSPPersistFatal(what);
+#endif
     PSPNativeMemLog("[FATAL] %s", what);
     PSPNativeMemReport("at fatal");
     abort();
 }
+
+#ifdef PSPOKE_FULLDEX
+/* Keep the last cutscene trace even when a console powers off. Never log
+ * trainer data or write to the save. */
+void PSPTradeTrace(int phase)
+{
+    static const char *const steps[] = {
+        "send", "tube", "flyby", "wormhole", "receive ball",
+        "reveal", "receive", "finishing", "complete"
+    };
+    FILE *log = fopen("trade.log", phase < 0 ? "w" : "a");
+    if (!log) return;
+    const char *name = phase == -2 ? "animation skipped" :
+        (unsigned)phase < sizeof steps / sizeof *steps ? steps[phase] : "init";
+    fprintf(log, "%u ms  %s\n", (unsigned)(sceKernelGetSystemTimeWide()/1000), name);
+    fclose(log);
+}
+
+#include "../shared/config.h"
+int PSPTradeSkipAnimation(void)
+{
+    int skip = !PSPokeLoadConfig(0).tradeAnimation;
+    if (skip) PSPTradeTrace(-2);
+    return skip;
+}
+#endif
+
+#ifdef PSPOKE_FULLDEX
+// Independent of the per-boot memlog. Batch setup events by phase to
+// reduce Memory Stick latency. Never log entered text or save contents.
+static const char *volatile keyboardStage;
+static void persistDiagnostic(const char *path, const char *line)
+{
+    SceUID fd = sceIoOpen(path, PSP_O_CREAT | PSP_O_APPEND | PSP_O_WRONLY, 0777);
+    if (fd < 0) return;
+    sceIoWrite(fd, line, strlen(line));
+    sceIoClose(fd);
+}
+
+void PSPKeyboardTrace(const char *stage)
+{
+    static char batch[1024];
+    static unsigned used;
+    char line[144];
+    keyboardStage = stage;
+    snprintf(line,sizeof line,"[KEYBOARD] frame=%u %s\n", PSPNativeRenderFrameCount(),stage);
+    unsigned len = strlen(line);
+    if (used + len >= sizeof batch) {
+        persistDiagnostic("keyboard-trace.txt",batch);
+        used = 0;
+    }
+    memcpy(batch+used,line,len+1);
+    used += len;
+    if (!strcmp(stage,"create heap") || !strcmp(stage,"first software draw complete")
+        || !strcmp(stage,"hardware rendering") || !strcmp(stage,"software rendering")
+        || !strcmp(stage,"ready for input") || !strcmp(stage,"closed")) {
+        persistDiagnostic("keyboard-trace.txt",batch);
+        used = 0;
+    }
+    if (!strcmp(stage,"closed")) keyboardStage = NULL;
+}
+
+void PSPPersistFatal(const char *what)
+{
+    char line[320];
+    snprintf(line,sizeof line,"[FATAL] %s\n",what);
+    persistDiagnostic("native-crash.txt",line);
+}
+
+// GCC passes the source location first in both UBSan descriptor types.
+typedef struct { const char *file; unsigned line, column; } CheckLocation;
+extern void __real_abort(void) __attribute__((noreturn));
+static void recordFault(const char *reason, const CheckLocation *loc, unsigned value,
+                        void *caller) __attribute__((noreturn));
+static void recordFault(const char *reason, const CheckLocation *loc, unsigned value,
+                        void *caller)
+{
+    char line[384];
+    const char *stage = keyboardStage;
+    const char *file = loc ? strrchr(loc->file,'/') : NULL;
+    // Relative to a known symbol in the matching ELF, independent of PRX relocation.
+    snprintf(line,sizeof line,
+        "[FAULT] %s %s:%u:%u value=%08x caller=%p anchor=%p frame=%u keyboard=%s\n",
+        reason, loc ? (file ? file+1 : loc->file) : "-", loc ? loc->line : 0,
+        loc ? loc->column : 0, value, caller, (void*)PSPKeyboardTrace,
+        PSPNativeRenderFrameCount(),stage ? stage : "inactive");
+    persistDiagnostic("native-crash.txt",line);
+    PSPNativeMemLog("%s",line);
+    __real_abort();
+}
+
+void __wrap_abort(void)
+{
+    recordFault("abort", NULL, 0, __builtin_return_address(0));
+}
+void __ubsan_handle_out_of_bounds_abort(void *data, void *index)
+{
+    recordFault("array bounds", data, (unsigned)index, __builtin_return_address(0));
+}
+void __ubsan_handle_type_mismatch_v1_abort(void *data, void *ptr)
+{
+    recordFault(ptr ? "misaligned access" : "null access",data,(unsigned)ptr,__builtin_return_address(0));
+}
+#endif

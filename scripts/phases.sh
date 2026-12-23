@@ -17,6 +17,7 @@ phase_base(){   # NitroSDK replacement + Platinum decompilation (SoulSilver reus
   (cd "$T/native-graphics/libntr" && patch -p1 -s < "$ROOT/patches/libntr/local-edits.patch")
   rsync -a "$U/pokeplatinum/" "$T/native-probe/pokeplatinum/"   # keeps .git: gen-game-tables.py uses git ls-tree
   (cd "$T/native-probe/pokeplatinum" && patch -p1 -s < "$ROOT/patches/pokeplatinum/local-edits.patch")
+  (cd "$T/native-probe/pokeplatinum" && patch -p1 -s < "$ROOT/patches/pokeplatinum/save-alignment.patch")
   mark base
 }
 
@@ -84,3 +85,13 @@ dist_dir(){ local s=""; [ "$2" = 1 ] && s=-dev; echo "$ROOT/dist/$1$s/$3"; }
 art_args(){ local a="$ROOT/art/$1"; rm -f "$2/ICON0.PNG" "$2/PIC1.PNG"
   [ -f "$a/ICON0.PNG" ] && cp -f "$a/ICON0.PNG" "$2/ICON0.PNG" && printf "PSP_EBOOT_ICON=ICON0.PNG "
   [ -f "$a/PIC1.PNG" ] && cp -f "$a/PIC1.PNG" "$2/PIC1.PNG" && printf "PSP_EBOOT_PIC1=PIC1.PNG "; return 0; }
+
+# Refresh the common runtime even if the game-generation stamps are current.
+refresh_runtime(){
+  mkdir -p "$T/shared"
+  cp -f "$ROOT"/port/shared/*.h "$T/shared/"
+  cp -f "$ROOT"/port/native-stack-render/*.{cpp,h} "$T/native-stack-render/"
+  cp -f "$ROOT"/port/native-audio-app/services/{wm_absent.c,adhoc.h,power.c} "$T/native-audio-app/services/"
+  cp -f "$ROOT/port/native-audio-app/Makefile" "$T/native-audio-app/"
+  cp -f "$ROOT/port/native-audio-sound/sas_out.c" "$T/native-audio-sound/"
+}

@@ -9,10 +9,16 @@ DEV ?= 0
 ifeq ($(DEV),1)
 OPT_REL += -DPSP_NATIVE_DEV
 endif
-CXXFLAGS = $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fpermissive $(OPT_REL) $(RENDER_EXTRA)
+CXXFLAGS = -DPSPOKE_SOULSILVER -DPSPOKE_FULLDEX $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fpermissive $(OPT_REL) $(RENDER_EXTRA)
 CXX = psp-g++
 AR = psp-ar
 all: libnative-render-gu2d.a
+SHARED = ../../native-stack-render
+render-gu2d.o frontend.o g3_backend.o g3_handler.o: $(wildcard $(SHARED)/*.h)
+render-gu2d.o: $(SHARED)/render-gu2d.cpp ss_windows.h native_window_rows.h
+frontend.o: $(SHARED)/frontend.cpp
+g3_backend.o: $(SHARED)/g3_backend.cpp
+g3_handler.o: $(SHARED)/g3_handler.cpp
 render-gu2d.o: render-gu2d.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 g3_backend.o: g3_backend.cpp texture_cache.h texture_equal.h g3_vtx.h g3_listcache.h

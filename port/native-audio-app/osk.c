@@ -55,9 +55,9 @@ static unsigned sStateFrames;
 /* Safety valve. If the dialog never becomes visible the game would otherwise
  * wait forever on a screen the user cannot dismiss. Give up instead and report
  * a cancel, which makes the game fall back to its own default name. These are
- * frames of the port's ~30 fps loop, so 600 is about 20 seconds. */
-#define OSK_NO_SHOW_LIMIT 600
-#define OSK_ABANDON_LIMIT 900
+ * display refreshes at approximately 60 Hz. */
+#define OSK_NO_SHOW_LIMIT 1200
+#define OSK_ABANDON_LIMIT 1800
 
 extern void PSPNativeMemLog(const char *fmt, ...);
 
@@ -167,10 +167,11 @@ void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext,
     }
     /* All four must be a higher priority (lower number) than this thread, which
      * is the pspsdk default user main thread at 0x20, or the dialog starves. */
-    sParams.base.graphicsThread = 17;
-    sParams.base.accessThread = 19;
-    sParams.base.fontThread = 18;
-    sParams.base.soundThread = 16;
+    // The game mixer (17) must deliver a buffer every 5.8 ms.
+    sParams.base.graphicsThread = 20;
+    sParams.base.accessThread = 22;
+    sParams.base.fontThread = 21;
+    sParams.base.soundThread = 19;
     sParams.datacount = 1;
     sParams.data = &sData;
 
@@ -203,6 +204,21 @@ void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext,
 
 void PSPNativeOskFrameHook(void)
 {
+    extern int PSPNativeSuspending(void);
+    extern int PSPNativeResumedSince(unsigned *);
+    static unsigned generation;
+    while (PSPNativeSuspending()) sceKernelDelayThread(10000);
+    if (PSPNativeResumedSince(&generation) && sState == OSK_RUNNING) {
+        // Let the firmware restore the utility before querying it. A
+        // vanished dialog has no valid result, even if it was visible.
+        sceKernelDelayThread(100000);
+        if (PSPNativeSuspending()) return;
+        if (sceUtilityOskGetStatus() == PSP_UTILITY_DIALOG_NONE) {
+            sAccepted = 0;
+            sState = OSK_DONE;
+            return;
+        }
+    }
     sStateFrames++;
 
     switch (sState) {

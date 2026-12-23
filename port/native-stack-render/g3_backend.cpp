@@ -17,6 +17,7 @@ GuVertex *g3ChunkPtr=vertices;unsigned g3ChunkLeft=6144;
 extern "C" void G3SIM_FlushArray();
 extern "C" void G3SIM_ChunkAlloc(){G3SIM_FlushArray();}
 static bool rawMode=false;static unsigned rawMatrixGen;static ScePspFMatrix4 rawClip;
+extern "C" const float *FieldClipMatrix(){return (const float*)&rawClip;}
 /* Display-list geometry cache support (frontend.cpp). While a list is being recorded the
    vertices it appends are the last g3RecCount entries of the chunk; any flush in between
    (matrix change, CPU-path polygon, texture change) invalidates the recording. */
@@ -85,10 +86,53 @@ extern "C" unsigned g3DrawUs=0,g3DrawN=0;unsigned g3HwDrawAll=0;
    signs and gates. Translucent batches are parked here with the GE state they need and drawn
    by G3SIM_FlushDeferred() at the end of the 3D frame (Present). */
 extern "C" u8 s_SIM_transDepthWrite;
-struct DeferredBatch{const GuVertex*v;unsigned count;G3SIM_TexImageParam_t tex;u32 pltt;ScePspFMatrix4 clip;int depthFunc,front;bool cullOn,cullAll,raw,depthWrite;};
+struct DeferredBatch{GuVertex*v;unsigned count;G3SIM_TexImageParam_t tex;u32 pltt;ScePspFMatrix4 clip;int depthFunc,front;bool cullOn,cullAll,raw,depthWrite,glow,fog;};
 #define DEFERRED_MAX 512
 static DeferredBatch deferred[DEFERRED_MAX];static unsigned deferredN,deferredHigh;static bool replaying,batchDepthWrite;
 static void DrawVertices(const GuVertex*v,unsigned count,bool copy);
+#ifdef PSPOKE_FULLDEX
+extern bool battleWide3D, fieldWide3D;
+extern int sceneWidth;
+extern "C" bool FullDexFieldActive();
+// Platinum field props and characters use 16x16 four-colour shadow masks
+// with polygon opacity 9/31 and 18/31 respectively. Leave water, weather,
+// UI and battle effects on the normal translucent path.
+static bool FieldShadow(const DeferredBatch &d){
+ return FullDexFieldActive() && !d.depthWrite && d.tex.textureFormat==GX_TEXFMT_PLTT4 &&
+        d.tex.textureSSize==16 && d.tex.textureTSize==16 &&
+        (d.v[0].color==0x4affffff || d.v[0].color==0x94ffffff);
+}
+static bool drawingShadow,replayGlow;
+static unsigned gymDensity;
+static bool replayFog;
+extern "C" void FullDexGymFog(unsigned density){gymDensity=density;}
+// 253 marks fogged opaque surfaces. Lit surfaces keep 255. Resolve
+// after translucent light cones, before menus and widescreen filtering.
+extern "C" void FullDexResolveGymFog(){
+ if(!gymDensity || !FullDexFieldActive())return;
+ struct Point{unsigned color;short x,y,z;};
+ unsigned color=0x080808u|((gymDensity*255+64)/128<<24);
+ Point *v=(Point*)PSPNativeGUGetMemory(sizeof(Point)*2);
+ v[0]={color,0,0,0};v[1]={color,(short)sceneWidth,192,0};
+ sceGuDisable(GU_TEXTURE_2D);sceGuDisable(GU_DEPTH_TEST);sceGuDisable(GU_ALPHA_TEST);
+ sceGuDisable(GU_CULL_FACE);sceGuEnable(GU_BLEND);
+ sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
+ sceGuStencilFunc(GU_EQUAL,253,255);
+ sceGuStencilOp(GU_KEEP,GU_KEEP,GU_KEEP);
+ sceGuDrawArray(GU_SPRITES,GU_COLOR_8888|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2,0,v);
+}
+extern "C" void FullDexParticlePass(int active){
+ G3SIM_FlushArray();
+ particlePass=active!=0;
+}
+static bool BrightParticle(unsigned color){
+ unsigned r=color&255,g=(color>>8)&255,b=(color>>16)&255;
+ return particlePass && g3Luminous && (r>=192 || g>=192 || b>=192);
+}
+extern "C" unsigned PSPNativeRenderFrameCount();
+static unsigned evolutionGlowFrame=~0u;
+extern "C" void FullDexEvolutionGlow(){evolutionGlowFrame=PSPNativeRenderFrameCount();}
+#endif
 extern "C" void G3SIM_FlushDeferred(){
  if(!deferredN)return;
  G3SIM_TexImageParam_t tex=s_texImageParam;u32 pltt=s_texPlttBase;bool cOn=cullEnabled,cAll=cullAll,raw=rawMode;int front=cullFront,df=g3DepthFunc;
@@ -99,7 +143,21 @@ extern "C" void G3SIM_FlushDeferred(){
   g3DepthFunc=d.depthFunc;sceGuDepthFunc(d.depthFunc);
   if(d.raw){ScePspFMatrix4 id;float*f=(float*)&id;for(int k=0;k<16;k++)f[k]=(k%5==0)?1.0f:0.0f;sceGuEnable(GU_CLIP_PLANES);sceGuSetMatrix(GU_PROJECTION,&d.clip);sceGuSetMatrix(GU_VIEW,&id);sceGuSetMatrix(GU_MODEL,&id);}
   rawMode=d.raw;batchDepthWrite=d.depthWrite;
+#ifdef PSPOKE_FULLDEX
+  replayFog=d.fog;
+  replayGlow=d.glow;
+  drawingShadow=FieldShadow(d);
+  // Deferred batches own a private copy. Fade it once at replay, leaving
+  // the geometry cache and later frames untouched.
+  if(drawingShadow)for(unsigned k=0;k<d.count;k++){
+   unsigned &color=d.v[k].color;
+   color=(color&0xffffff)|(((color>>24)*2/3)<<24);
+  }
+#endif
   DrawVertices(d.v,d.count,false);}
+#ifdef PSPOKE_FULLDEX
+ drawingShadow=false;
+#endif
  replaying=false;if(deferredN>deferredHigh)deferredHigh=deferredN;deferredN=0;
  s_texImageParam=tex;s_texPlttBase=pltt;cullEnabled=cOn;cullAll=cAll;cullFront=front;g3DepthFunc=df;rawMode=raw;rawMatrixGen=0;
  if(cOn)sceGuEnable(GU_CULL_FACE);else sceGuDisable(GU_CULL_FACE);sceGuFrontFace(front);sceGuDepthFunc(df);
@@ -127,9 +185,78 @@ static void DrawVertices(const GuVertex*v,unsigned count,bool copy){
  if(translucent&&!replaying&&deferredN<DEFERRED_MAX){
   GuVertex*m=(GuVertex*)PSPNativeGUGetMemory(sizeof(GuVertex)*count);memcpy(m,v,sizeof(GuVertex)*count);
   DeferredBatch&d=deferred[deferredN++];d.v=m;d.count=count;d.tex=s_texImageParam;d.pltt=s_texPlttBase;d.clip=rawClip;d.depthFunc=g3DepthFunc;d.front=cullFront;
+#ifdef PSPOKE_FULLDEX
+  d.fog=s_curPolygonAttr.fogEnable;
+  d.glow=BrightParticle(v[0].color);
+#endif
   d.cullOn=cullEnabled;d.cullAll=cullAll;d.raw=rawMode;d.depthWrite=s_SIM_transDepthWrite!=0;return;}
+#ifdef PSPOKE_FULLDEX
+ // Pretransformed vertices bypass the viewport. Shift only the submitted
+ // copy, leaving cached display lists in DS coordinates.
+ if((battleWide3D || fieldWide3D) && !rawMode){
+  GuVertex*m=const_cast<GuVertex*>(submitted);
+  if(!copy && !replaying){m=(GuVertex*)PSPNativeGUGetMemory(sizeof(GuVertex)*count);memcpy(m,v,sizeof(GuVertex)*count);}
+  for(unsigned i=0;i<count;i++)m[i].x=fieldWide3D?m[i].x*(sceneWidth/256.0f):m[i].x+64;
+  submitted=m;
+ }
+#endif
  const bool depthWrite=replaying?batchDepthWrite:(s_SIM_transDepthWrite!=0);
+#ifdef PSPOKE_FULLDEX
+ if(gymDensity && FullDexFieldActive()){
+  bool fog=replaying?replayFog:s_curPolygonAttr.fogEnable;
+  if(translucent && !depthWrite)sceGuDepthMask(GU_TRUE);
+  if(drawingShadow)sceGuStencilOp(GU_KEEP,GU_KEEP,GU_KEEP);
+  else sceGuStencilFunc(GU_ALWAYS,fog?253:255,255);
+  sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
+  sceGuStencilFunc(GU_ALWAYS,255,255);
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_REPLACE);
+  sceGuDepthMask(GU_FALSE);
+  return;
+ }
+#endif
  if(!translucent){sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);}
+#ifdef PSPOKE_FULLDEX
+ else if((replaying ? replayGlow : BrightParticle(v[0].color)) ||
+        (replaying && s_texImageParam.textureFormat==GX_TEXFMT_A5I3 &&
+         s_texImageParam.textureSSize==16 && s_texImageParam.textureTSize==16 &&
+         evolutionGlowFrame==PSPNativeRenderFrameCount())){
+  // Add light particles and the original evolution glow to the scene
+  // with the original animated alpha, preserving the layer underneath.
+  sceGuDepthMask(GU_TRUE);
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_KEEP);
+  sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_FIX,0xffffff,0xffffff);
+  sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
+  // Mark previously empty pixels just above the compositor's alpha
+  // cutoff. Preserve coverage on the Pokemon and overlapping particles.
+  sceGuPixelMask(0x00ffffff);
+  sceGuStencilFunc(GU_GREATER,1,255);
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_REPLACE);
+  sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
+  sceGuPixelMask(0);
+  sceGuStencilFunc(GU_ALWAYS,255,255);
+  sceGuDepthMask(GU_FALSE);
+  sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
+ }
+ else if(drawingShadow){
+  // Mark shadowed opaque pixels with stencil 254. Overlapping quads must
+  // not darken the same ground twice. The next frame clears the stencil.
+  sceGuTexFilter(GU_LINEAR,GU_LINEAR);
+  sceGuDepthMask(GU_TRUE);
+  sceGuStencilFunc(GU_EQUAL,255,255);
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_KEEP);
+  sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
+  // Keep stencil writes separate from colour blending on PPSSPP.
+  sceGuPixelMask(0x00ffffff);
+  sceGuStencilFunc(GU_LESS,254,255); // 254 < existing coverage, opaque ground only
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_REPLACE);
+  sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
+  sceGuPixelMask(0);
+  sceGuStencilFunc(GU_ALWAYS,255,255);
+  sceGuStencilOp(GU_KEEP,GU_KEEP,GU_REPLACE);
+  sceGuDepthMask(GU_FALSE);
+  sceGuTexFilter(GU_NEAREST,GU_NEAREST);
+ }
+#endif
  else{
   sceGuStencilOp(GU_KEEP,GU_KEEP,GU_KEEP);if(!depthWrite)sceGuDepthMask(GU_TRUE);
   sceGuDrawArray(GU_TRIANGLES,vtype,count,nullptr,submitted);
@@ -154,6 +281,9 @@ extern "C" void PSPNativeRawMatrix(const s32*m,unsigned gen){
  if(rawMatrixGen==gen&&rawMode)return;
  G3SIM_FlushArray();rawMode=true;rawMatrixGen=gen;sceGuEnable(GU_CLIP_PLANES);
  ScePspFMatrix4 clip,identity;float*c=(float*)&clip,*id=(float*)&identity;for(int i=0;i<16;i++){c[i]=m[i]/4096.0f;id[i]=(i%5==0)?1.0f:0.0f;}
+#ifdef PSPOKE_FULLDEX
+ if(battleWide3D)for(int i=0;i<16;i+=4)c[i]*=256.0f/384.0f;
+#endif
  rawClip=clip;sceGuSetMatrix(GU_PROJECTION,&clip);sceGuSetMatrix(GU_VIEW,&identity);sceGuSetMatrix(GU_MODEL,&identity);
 }
 

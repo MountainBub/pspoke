@@ -77,3 +77,6 @@ void FS_ClearOverlayImage(FSOverlayInfo *o){
  if(!Valid(o)||!Supported(o->header.id)){puts("[SS-OVERLAY] invalid clear");abort();}
  const struct NativeRange*r=&ranges[o->header.id];if(r->bssEnd!=r->bss)memset(r->bss,0,r->bssEnd-r->bss);
 }
+
+// In-battle Bag and party use the lower display for the life of OVY_8.
+BOOL SSNativeBattleSubmenu(void) { return state[8] == 2; }

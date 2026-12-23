@@ -45,9 +45,18 @@ static bool TextureFootprint(unsigned format,unsigned w,unsigned h,unsigned offs
  return offset<=0x80000&&texBytes<=0x80000-offset&&
         (!palBytes||(pal<=0x18000&&palBytes<=0x18000-pal));
 }
-struct TextureEntry{unsigned offset,pal,format,w,h,color0;u32 *pixels;u8 *snapshot;unsigned texBytes,palBytes;bool queued;unsigned gpuBytes,stride,psm;u32*clut;bool partialAlpha;bool mirS,mirT;unsigned texW,texH;unsigned validGen;u8 vramcnt[7];};
+struct TextureEntry{unsigned offset,pal,format,w,h,color0;u32 *pixels;u8 *snapshot;unsigned texBytes,palBytes;bool queued;unsigned gpuBytes,stride,psm;u32*clut;bool partialAlpha;bool mirS,mirT;unsigned texW,texH;unsigned validGen;u8 vramcnt[7];bool luminous,checkedLight;unsigned lastBind;};
 static TextureEntry cache[128];static unsigned cacheSize=0,cacheBytes=0,cacheNext=0;
 static const unsigned kCacheMaxEntries=128,kCacheMaxBytes=2*1024*1024;
+// A hint only changes probe order. Eviction can move entries, so every
+// candidate still passes the complete key, mapping and VRAM checks.
+static u8 textureHint[512];
+static unsigned bindClock, hintHits;
+extern "C" unsigned FullDexTextureHints(){
+ unsigned hits=hintHits;
+ hintHits=0;
+ return hits;
+}
 static unsigned cacheHighBytes=0,cacheHighEntries=0,cacheAllocRetries=0,cacheOversize=0,cacheEvictions=0;
 // Per-window profile counters (reset by PSPNativeG3TexProfile): binds, cache hits, decodes, bytes compared on hits.
 static unsigned texProfBinds=0,texProfHits=0,texProfMisses=0,texProfCmpBytes=0,texProfEvictions=0;
@@ -78,6 +87,13 @@ extern "C" void PSPNativeG3TexturesComplete(){for(unsigned i=0;i<cacheSize;i++)c
 static void EvictOne(){
  if(!cacheSize)return;
  unsigned i=cacheNext++%cacheSize;
+#ifdef PSPOKE_FULLDEX
+ // Prefer cold textures that the GPU has already finished reading.
+ for(unsigned j=0;j<cacheSize;j++){
+  if(!cache[j].queued && (cache[i].queued ||
+      bindClock-cache[j].lastBind > bindClock-cache[i].lastBind)) i=j;
+ }
+#endif
  if(cache[i].queued)PSPNativeGUTextureFence();
  TextureEntry&e=cache[i];
  if(e.queued){PSPNativeFatal("incomplete texture eviction fence");}
@@ -86,8 +102,13 @@ static void EvictOne(){
 }
 /* True when the bound texture has texels with 0<alpha<255 (DS translucent texels). */
 static bool g3TexPartialAlpha=false;
+#include "lighting.h"
+static bool particlePass,g3Luminous;
 static void BindTexture(){
- const auto&p=s_texImageParam;g3TexPartialAlpha=false;
+ const auto&p=s_texImageParam;g3TexPartialAlpha=false;g3Luminous=false;
+ // Untextured translucent polygons also need source-alpha blending,
+ // even if they are the first primitive after the frame reset.
+ sceGuEnable(GU_BLEND);sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
  if(p.textureFormat==0){sceGuDisable(GU_TEXTURE_2D);return;}
  if(p.textureFormat==GX_TEXFMT_COMP4x4){printf("[TEXTURE] unsupported format%u (4x4 compressed)\n",p.textureFormat);sceGuDisable(GU_TEXTURE_2D);return;}
  /* DS mirrored repeat (repeat+flip on an axis): the GE has no mirror mode, so the texture is cached
@@ -99,7 +120,12 @@ static void BindTexture(){
  unsigned texBytes=0,palBytes=0;
  if(!TextureFootprint(p.textureFormat,p.textureSSize,p.textureTSize,p.textureOffset,s_texPlttBase,texBytes,palBytes)){static unsigned warned;if(warned<8){warned++;printf("[TEXTURE] invalid input range fmt=%u %ux%u off=%u pal=%u; drawing untextured\n",p.textureFormat,p.textureSSize,p.textureTSize,p.textureOffset,s_texPlttBase);}sceGuDisable(GU_TEXTURE_2D);return;}
  TextureEntry *entry=nullptr;texProfBinds++;
- for(unsigned i=0;i<cacheSize;i++){auto&e=cache[i];if(e.offset==p.textureOffset&&e.pal==s_texPlttBase&&e.format==p.textureFormat&&e.w==p.textureSSize&&e.h==p.textureTSize&&e.color0==p.color0&&e.mirS==mS&&e.mirT==mT){
+ unsigned key=((p.textureOffset>>3)*2654435761u ^ (s_texPlttBase>>3)*2246822519u)>>23;
+ unsigned hint=textureHint[key];
+ if(hint>=cacheSize)hint=0;
+ for(unsigned probe=0;probe<cacheSize;probe++){
+  unsigned i=probe==0?hint:(probe==hint?0:probe);
+  auto&e=cache[i];if(e.offset==p.textureOffset&&e.pal==s_texPlttBase&&e.format==p.textureFormat&&e.w==p.textureSSize&&e.h==p.textureTSize&&e.color0==p.color0&&e.mirS==mS&&e.mirT==mT){
 #ifdef OPT_TEX_DIRTY
   /* Exact skip: the snapshot equalled VRAM when validated at generation validGen under the same VRAMCNT mapping,
      and no page backing the texture or palette has been written since. */
@@ -126,7 +152,7 @@ static void BindTexture(){
   texDirtyFail++;
 #endif
  }}
- if(entry)texProfHits++;else texProfMisses++;
+ if(entry){texProfHits++;hintHits+=(entry==cache+hint);}else texProfMisses++;
  if(!entry){
   unsigned w=p.textureSSize,h=p.textureTSize,stride=w,psm=GU_PSM_8888,clutBytes=0;
   unsigned W=mS?w*2:w,H=mT?h*2:h,stride0=w;
@@ -179,7 +205,7 @@ static void BindTexture(){
    }else for(unsigned y=0;y<h;y++)memcpy(out+y*step,src+y*rowBytes,rowBytes);
    entry->clut=(u32*)(image+imageBytes);
    if(p.textureFormat==GX_TEXFMT_A3I5||p.textureFormat==GX_TEXFMT_A5I3){
-    // Preserve the existing decoder alpha expansion exactly, including max248.
+    // Decode all alpha/index pairs with the same full-range decoder.
     u8 codes[256];for(unsigned i=0;i<256;i++)codes[i]=i;
     if(p.textureFormat==GX_TEXFMT_A3I5)G3SIM_DecodeTexA3I5(codes,pal,(u8*)entry->clut,16,16);
     else G3SIM_DecodeTexA5I3(codes,pal,(u8*)entry->clut,16,16);
@@ -214,8 +240,15 @@ static void BindTexture(){
   sceKernelDcacheWritebackRange(entry->pixels,bytes);
   printf("[TEXTURE] decoded format=%u size=%ux%u offset=%u pal=%u bytes=%u\n",p.textureFormat,w,h,p.textureOffset,s_texPlttBase,cacheBytes);printf("[TEXTURE] repeat=%u,%u mirror=%u,%u color0=%u gpu=%ux%u\n",p.repeatS,p.repeatT,p.flipS,p.flipT,p.color0,W,H);
  }
- entry->queued=true;g3TexPartialAlpha=entry->partialAlpha;
- sceGuEnable(GU_BLEND);sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
+ textureHint[key]=(u8)(entry-cache);
+ entry->lastBind=++bindClock;
+ // Classify on first particle use, even if another pass populated the cache.
+ if(particlePass && !entry->checkedLight){
+  entry->luminous=Lighting::luminous(entry->pixels,entry->clut,entry->psm==GU_PSM_T4,
+                                      entry->w,entry->h,entry->stride);
+  entry->checkedLight=true;
+ }
+ entry->queued=true;g3TexPartialAlpha=entry->partialAlpha;g3Luminous=entry->luminous;
  sceGuEnable(GU_TEXTURE_2D);
  if(entry->clut){sceGuClutMode(GU_PSM_8888,0,entry->psm==GU_PSM_T4?15:255,0);sceGuClutLoad(entry->psm==GU_PSM_T4?2:32,entry->clut);}
  sceGuTexMode(entry->psm,0,0,GU_FALSE);sceGuTexImage(0,entry->texW,entry->texH,entry->stride,entry->pixels);sceGuTexScale(entry->mirS?0.5f:1.0f,entry->mirT?0.5f:1.0f);sceGuTexOffset(0.0f,0.0f);sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGBA);sceGuTexFilter(GU_NEAREST,GU_NEAREST);sceGuTexWrap(p.repeatS?GU_REPEAT:GU_CLAMP,p.repeatT?GU_REPEAT:GU_CLAMP);

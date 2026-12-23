@@ -24,6 +24,31 @@ Results go to `.work/tests/`: `summary.txt`, and for each scenario `<name>.log` 
 Run this before opening a pull request. The QoL scenarios (`qol-*`) expect the default build switches; they fail on
 purpose on a `--no-trade-evos` or `--no-repel-prompt` build.
 
+## FullDex weather layout
+
+The host-side weather regression checks OAM tag lifetime, wrapped coordinates, multi-cell offsets, full-width
+particle placement, and ownership and centred wraparound of weather BG2 tile layers for 256-, 340- and
+384-column field targets. Run it without a ROM or PSP SDK:
+
+```sh
+g++ -std=c++17 tests/platinum/weather-sprites.cpp -o /tmp/weather-test && /tmp/weather-test
+```
+
+For visual verification on a FullDex build, use the weather constants and the field effect dispatch
+table in the staged source rather than just the map's default weather. The overworld coverage includes:
+
+* 0 clear, 1 cloudy, 2 rain, 3 heavy rain, 4 thunderstorm, 5 snow, 6 heavy snow, 7 blizzard.
+* 8 and 13 alternate clear conditions, 9 slow ashfall, 10 sandstorm, 11 hail, 12 spirits.
+* 14 fog, 15 deep fog, 16 darkness/Flash, and map-specific effects 23 and 26–30.
+* Yearly weather selectors 32–36 resolve to actual effects through the calendar; they are not additional
+  renderer effect IDs. Battle weather is a separate rendering path.
+
+Inspect the complete presented framebuffer, not only the 3D buffer: an unblended scrolling BG2 layer
+can otherwise remain centred at 4:3 even when every OAM particle is drawn at full width. The darkness
+aperture is screen-centred, not a repeating weather tilemap. Check Route 217 for blizzard, both margins
+for the moving weather textures, and dual-view/clear-weather transitions for stale tags. Test both
+bilinear and nearest display modes. The host regression does not replace these visual checks.
+
 ## Headless PPSSPP
 
 The scenarios need `PPSSPPHeadless`, PPSSPP's command-line build. It is not in the release downloads, so build it
@@ -41,9 +66,12 @@ for trying a build on a PSP.
 
 ## How a scenario works
 
-- `tests/fixtures/soulsilver/*.sav` are 512 KiB save files created by playing the game in the emulator (no ROM data,
-  not anyone's real save). The runner copies them into the throwaway memory stick that
-  `port/soulsilver-native-core/nitromain-perf/run_probe.py` stages; your own saves are never read.
+- SoulSilver emulator scenarios use local-only synthetic 512 KiB save fixtures created by playing in the emulator.
+  They are intentionally not committed. To run these scenarios, provide the five fixtures under
+  `tests/fixtures/soulsilver/`: `diag-azalea-saved.sav`, `diag-mahogany-gym-pryce.sav`,
+  `diag-radio-takeover.sav`, `route31-west.sav` and `violet-center-postrod.sav`. The runner copies them into the
+  throwaway memory stick staged by `port/soulsilver-native-core/nitromain-perf/run_probe.py`; it never reads your
+  personal saves. See “Adding a scenario” below for creating synthetic fixtures.
 - `port/soulsilver-native-core/nitromain-perf/input-*.txt` are recorded inputs: one line per change,
   `frame buttons-hex x y` (`0x2000` A, `0x4000` B, `0x10` up, `0x40` down, `0x80` left, `0x20` right, `0x1000`
   Start, `0x8` Select, `0x200` R; frames strictly increasing). `port/soulsilver-native-play/maploader/gen_script.py`
@@ -100,8 +128,8 @@ for trying a build on a PSP.
 ## Adding a scenario
 
 1. Pick or make a fixture: play to the spot in the emulator (`run_probe.py` keeps the synthetic save in its run
-   folder) and copy the `.sav` into `tests/fixtures/<game>/`. Keep it synthetic: never a save with someone's real
-   progress.
+   folder) and copy the `.sav` into `tests/fixtures/<game>/`. These files are ignored by Git; keep them synthetic
+   and never use a save with someone's real progress.
 2. Record the inputs (`gen_script.py` or by hand) into `port/soulsilver-native-core/nitromain-perf/input-<name>.txt`,
    and check the run's `screen.png` shows what you meant.
 3. Add an `ss_case` line to `tests/run.sh` with the events the log must contain, and list it here.

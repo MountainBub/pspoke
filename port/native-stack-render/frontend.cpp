@@ -363,13 +363,19 @@ static xyz_s_t prevXYZ;
    The exit primitive-slot state is restored too, so the result is exact by construction.
    Lists with any other command, any CPU-path polygon, or a mid-list flush are never cached. */
 #include "g3_listcache.h"
+#include "field_bounds.h"
+#include "geometry_lru.h"
+#ifdef PSPOKE_FULLDEX
+extern bool fieldWide3D;
+extern "C" const float *FieldClipMatrix();
+#endif
 #include <cstdlib>
 #include <malloc.h>
 #include <pspkernel.h>
 #ifndef PSP_NATIVE_LIST_CACHE
 #define PSP_NATIVE_LIST_CACHE 1
 #endif
-struct ListEntry{const void*ptr;unsigned size;u8*src;GuVertex*verts;unsigned nverts,polys,lastUse,skipUntil,deps,impureSize,impureSig;u8 mismatches,impure;G3GeomEntryState entry;G3SlotState exit;xyz_s_t prevIn,prevOut;};
+struct ListEntry{FieldBounds bounds;const void*ptr;unsigned size;u8*src;GuVertex*verts;unsigned nverts,polys,lastUse,skipUntil,deps,impureSize,impureSig;u8 mismatches,impure;G3GeomEntryState entry;G3SlotState exit;xyz_s_t prevIn,prevOut;};
 /* signature of a list's first words: an 'uncacheable' mark is dropped when the bytes at that address change */
 static inline unsigned ListSig(const void*p,unsigned size){const unsigned*w=(const unsigned*)p;unsigned n=size/4;if(n>8)n=8;unsigned s=size;for(unsigned i=0;i<n;i++)s=s*31u+w[i];return s;}
 enum{kListSlots=512,kListMaxEntries=384,kListMaxBytes=1536*1024,kListMaxOne=64*1024};
@@ -380,18 +386,113 @@ static unsigned listHits,listRecords,listHitVerts,listVolatile,listBroken,listMi
    (size, hash of words) instead; a hit is still verified byte-for-byte and against the same entry-state deps. */
 enum{kContentSlots=1024,kContentProbe=32,kContentMaxBytes=1024*1024};
 static ListEntry contentTable[kContentSlots];static unsigned contentBytes,contentHits,contentStores;
-static inline unsigned ContentHash(const void*p,unsigned size){const unsigned*w=(const unsigned*)p;unsigned h=2166136261u^size;for(unsigned i=0,n=size>>2;i<n;i++)h=(h^w[i])*16777619u;return h?h:1;}
+// This key only selects candidates. ContentFind checks all bytes, even
+// on collisions between models that differ only at unsampled positions.
+static inline unsigned ContentHash(const void *p,unsigned size){
+    const unsigned *w=(const unsigned*)p;
+    unsigned h=2166136261u^size, n=size>>2;
+    if(n<=16){
+        for(unsigned i=0;i<n;i++) h=(h^w[i])*16777619u;
+    }else{
+        for(unsigned i=0;i<16;i++) h=(h^w[(i*n)>>4])*16777619u;
+        h=(h^w[n-1])*16777619u;
+    }
+    h^=h>>16;
+    return h?h:1;
+}
 extern "C" void PSPNativeG3ListCacheStats(unsigned*hits,unsigned*records,unsigned*entries,unsigned*bytes,unsigned*hitVerts,unsigned*highBytes,unsigned*vol){
  if(hits)*hits=listHits;if(records)*records=listRecords;if(entries)*entries=listEntries;if(bytes)*bytes=listBytes;if(hitVerts)*hitVerts=listHitVerts;if(highBytes)*highBytes=listHighBytes;if(vol)*vol=listVolatile|(listBroken<<16);
  listHits=listRecords=listHitVerts=0;}
 static inline unsigned ListHash(const void*p){uintptr_t v=(uintptr_t)p;return (unsigned)((v>>2)*2654435761u)>>23;}   /* 9 bits */
 enum{kListProbe=64};
 static ListEntry*ListFind(const void*p){unsigned i=ListHash(p);for(unsigned n=0;n<kListProbe;n++){ListEntry*e=&listTable[(i+n)&(kListSlots-1)];if(e->ptr==p)return e;if(!e->ptr)return nullptr;}return nullptr;}
-static void ListRelease(ListEntry*e){if(e->src){listBytes-=e->size+e->nverts*sizeof(GuVertex);listEntries--;}free(e->src);G3ListDeferFree(e->verts);e->src=nullptr;e->verts=nullptr;e->nverts=0;}
-static void ContentRelease(ListEntry*e){if(e->src)contentBytes-=e->size+e->nverts*sizeof(GuVertex);free(e->src);G3ListDeferFree(e->verts);e->src=nullptr;e->verts=nullptr;e->nverts=0;}
-static ListEntry*ContentFind(unsigned size,unsigned h){unsigned i=h&(kContentSlots-1);for(unsigned n=0;n<kContentProbe;n++){ListEntry*e=&contentTable[(i+n)&(kContentSlots-1)];if(e->src&&e->size==size&&e->impureSig==h)return e;}return nullptr;}
-static ListEntry*ContentSlotFor(unsigned h){unsigned i=h&(kContentSlots-1);ListEntry*best=nullptr;for(unsigned n=0;n<kContentProbe;n++){ListEntry*e=&contentTable[(i+n)&(kContentSlots-1)];if(!e->src)return e;if(!best||e->lastUse<best->lastUse)best=e;}ContentRelease(best);return best;}
-static void ContentMakeRoom(unsigned need){while(contentBytes+need>kContentMaxBytes){ListEntry*old=nullptr;for(unsigned i=0;i<kContentSlots;i++)if(contentTable[i].src&&(!old||contentTable[i].lastUse<old->lastUse))old=&contentTable[i];if(!old)break;ContentRelease(old);}}
+static GeometryLRU<kListSlots> listLRU;
+static GeometryLRU<kContentSlots> contentLRU;
+// Keep the probe keys contiguous instead of fetching 32 large records on a miss.
+static unsigned contentKeys[kContentSlots];
+// A second map buffer can hold the same model at a different address.
+// This index owns no data. Revalidate the slot after every lookup.
+static unsigned short geometryHint[2048];
+static unsigned sharedHits,geometryMisses,failedRecords,overflowRecords,probeEvictions;
+extern "C" void FullDexRecordCounts(unsigned *failed,unsigned *overflow,unsigned *probes){
+    *failed=failedRecords;
+    *overflow=overflowRecords;
+    *probes=probeEvictions;
+    failedRecords=overflowRecords=probeEvictions=0;
+}
+extern "C" void FullDexGeometryCounts(unsigned *shared,unsigned *misses){
+    *shared=sharedHits;
+    *misses=geometryMisses;
+    sharedHits=geometryMisses=0;
+}
+static unsigned budgetEvictions;
+static void ContentInsert(ListEntry *e,unsigned hash){
+    unsigned slot=e-contentTable;
+    contentKeys[slot]=hash;
+    contentLRU.append(slot);
+    contentBytes+=e->size+e->nverts*sizeof(GuVertex);
+}
+static void ListDetach(ListEntry *e){
+    listLRU.remove(e-listTable);
+    listBytes-=e->size+e->nverts*sizeof(GuVertex);
+    listEntries--;
+    e->src=nullptr;
+    e->verts=nullptr;
+    e->nverts=0;
+}
+static void ListRelease(ListEntry *e){
+    free(e->src);
+    G3ListDeferFree(e->verts);
+    ListDetach(e);
+}
+static void ContentRelease(ListEntry *e){
+    unsigned slot=e-contentTable;
+    contentLRU.remove(slot);
+    contentKeys[slot]=0;
+    contentBytes-=e->size+e->nverts*sizeof(GuVertex);
+    free(e->src);
+    G3ListDeferFree(e->verts);
+    e->src=nullptr;
+    e->verts=nullptr;
+    e->nverts=0;
+}
+static unsigned boundsBudget,fieldCulled,fieldReused;
+extern "C" void FullDexFieldStats(unsigned *culled,unsigned *reused,unsigned *evictions){
+    *evictions=budgetEvictions;
+    budgetEvictions=0;
+    *culled=fieldCulled;
+    *reused=fieldReused;
+    fieldCulled=fieldReused=0;
+}
+static void ReplayGeometry(ListEntry *e){
+    if (!e->nverts) return;
+    G3SIM_ReplayRawBegin();
+#ifdef PSPOKE_FULLDEX
+    if (fieldWide3D && e->nverts>=48) {
+        e->bounds.extend(e->verts,e->nverts,boundsBudget);
+        if (e->bounds.scanned==e->nverts && e->bounds.outside(FieldClipMatrix())) {
+            // Keep the flush and the caller's slot and command-state updates.
+            G3SIM_FlushArray();
+            fieldCulled++;
+            return;
+        }
+    }
+#endif
+    G3ListDrawDirect(e->verts,e->nverts);
+}
+static ListEntry*ContentFind(const void *src,unsigned size,unsigned h){unsigned i=h&(kContentSlots-1);for(unsigned n=0;n<kContentProbe;n++){unsigned slot=(i+n)&(kContentSlots-1);
+    if(contentKeys[slot]!=h)continue;
+    ListEntry*e=&contentTable[slot];
+    if(e->size==size &&
+    (!(e->deps&G3DEP_PREV)||(prevXYZ.x==e->prevIn.x&&prevXYZ.y==e->prevIn.y&&prevXYZ.z==e->prevIn.z)) &&
+    G3SIM_EntryStateMatches(&e->entry,e->deps) && G3FastEqual(e->src,src,size))return e;}return nullptr;}
+static ListEntry*ContentSlotFor(unsigned h){unsigned i=h&(kContentSlots-1);ListEntry*best=nullptr;for(unsigned n=0;n<kContentProbe;n++){ListEntry*e=&contentTable[(i+n)&(kContentSlots-1)];if(!e->src)return e;if(!best||e->lastUse<best->lastUse)best=e;}probeEvictions++;ContentRelease(best);return best;}
+static void ContentMakeRoom(unsigned need){
+    while(contentBytes+need>kContentMaxBytes && contentLRU.oldest()!=kContentSlots){
+        ContentRelease(&contentTable[contentLRU.oldest()]);
+        budgetEvictions++;
+    }
+}
 /* Linear probing, bounded. Dead keys (released entries, uncacheable marks) idle for 120 frames
    are reused as tombstones so a table of reused buffer addresses never fills up. */
 static ListEntry*ListSlotFor(const void*p){unsigned i=ListHash(p);ListEntry*tomb=nullptr;
@@ -400,8 +501,12 @@ static ListEntry*ListSlotFor(const void*p){unsigned i=ListHash(p);ListEntry*tomb
   if(!e->ptr){if(tomb)break;memset(e,0,sizeof*e);e->ptr=p;return e;}
   if(!tomb&&!e->src&&e->lastUse+120<listFrame)tomb=e;}
  if(tomb){memset(tomb,0,sizeof*tomb);tomb->ptr=p;return tomb;}return nullptr;}
-static void ListEvictOne(){ListEntry*victim=nullptr;for(unsigned i=0;i<kListSlots;i++){ListEntry*e=&listTable[i];if(e->src&&(!victim||e->lastUse<victim->lastUse))victim=e;}if(victim)ListRelease(victim);}
-static void ListMakeRoom(unsigned need){while(listEntries&&(listEntries>=kListMaxEntries||listBytes+need>kListMaxBytes))ListEvictOne();}
+static void ListMakeRoom(unsigned need){
+    while(listEntries && (listEntries>=kListMaxEntries || listBytes+need>kListMaxBytes)){
+        ListRelease(&listTable[listLRU.oldest()]);
+        budgetEvictions++;
+    }
+}
 extern "C" void G3SIM_VtxAssemble(s16,s16,s16);
 
 #include <pspkernel.h>
@@ -512,8 +617,13 @@ static void SIM_HandleG3CommandImpl(draw_msg_t *msg);
 static void ProcessCommandList(draw_msg_t *msg);
 static unsigned profileDepth;
 static unsigned profOuterN;
+#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV) && !defined(PSP_NATIVE_G3_STATS) && !defined(PSP_NATIVE_G3_HWPROF)
+static constexpr bool sampleCommands = false;
+#else
+static constexpr bool sampleCommands = true;
+#endif
 /* Timer syscalls are not free on hardware: sample one outer call in eight and scale. */
-void SIM_HandleG3Command(draw_msg_t *msg){bool outer=profileDepth++==0;if(outer)G3STAT_IMM(msg->type);bool sample=outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;SIM_HandleG3CommandImpl(msg);--profileDepth;if(sample){unsigned dt=(sceKernelGetSystemTimeLow()-t)*8;g3ProfUs+=dt;
+void SIM_HandleG3Command(draw_msg_t *msg){bool outer=profileDepth++==0;if(outer)G3STAT_IMM(msg->type);bool sample=sampleCommands&&outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;SIM_HandleG3CommandImpl(msg);--profileDepth;if(sample){unsigned dt=(sceKernelGetSystemTimeLow()-t)*8;g3ProfUs+=dt;
 #ifdef PSP_NATIVE_G3_STATS
  if(msg->type!=DRAW_CMD_G3_CMD_LIST){g3CatUs[3]+=dt;g3CatN[3]++;}
 #endif
@@ -653,7 +763,7 @@ static void SIM_HandleG3CommandImpl(draw_msg_t *msg) {
     SIM_HandleG3Command(msg);
     break;
   case DRAW_CMD_G3_SWAPBUFFERS: {
-    G3StatsSwap();listFrame++;
+    G3StatsSwap();listFrame++;boundsBudget=768;
 #ifdef PSP_NATIVE_LIST_TRACE
     printf("[LT-FRAME] listFrame=%u\n",listFrame);
 #endif
@@ -743,7 +853,11 @@ static void ProcessCommandList(draw_msg_t *msg){
 #endif
     bool rec=false,pure=true,prePure=true;(void)prePure;ListEntry*le=nullptr;G3GeomEntryState entryState;unsigned contentH=0;bool contentTry=false;xyz_s_t prevIn=prevXYZ;unsigned polys0=s_numG3DrawsThisFrame,nonRaw0=g3NonRawSubmits;
 #if PSP_NATIVE_LIST_CACHE
-    le=ListFind(listPtr);
+    // Replay requires BEGIN and a vertex: one four-byte opcode block
+    // plus at least two four-byte parameters. Shorter packets still
+    // execute through the normal decoder, preserving primitive state.
+    bool cacheCandidate=listSize>=12 && listSize<=kListMaxOne;
+    if(cacheCandidate) le=ListFind(listPtr);
     if(le&&le->impure&&(le->impureSize!=listSize||le->impureSig!=ListSig(listPtr,listSize)))le->impure=0;
 #ifdef PSP_NATIVE_G3_STATS
     if(le&&!le->src&&!le->impure)listMissNoSrc++;
@@ -751,7 +865,7 @@ static void ProcessCommandList(draw_msg_t *msg){
 #ifdef PSP_NATIVE_LIST_CACHE_VERIFY
     ListEntry*verify=nullptr;G3SlotState verifyEntrySlots;G3SIM_CaptureSlots(&verifyEntrySlots);
 #endif
-    if(le&&le->src){
+    if(le&&le->src&&G3SIM_ReplayEligible()){
 #ifdef PSP_NATIVE_G3_STATS
       unsigned h0=sceKernelGetSystemTimeLow();bool bytesSame=le->size==listSize&&G3FastEqual(le->src,listPtr,listSize);unsigned h1=sceKernelGetSystemTimeLow();g3HitUs[0]+=h1-h0;
       bool stateSame=bytesSame&&(!(le->deps&G3DEP_PREV)||(prevXYZ.x==le->prevIn.x&&prevXYZ.y==le->prevIn.y&&prevXYZ.z==le->prevIn.z))&&G3SIM_EntryStateMatches(&le->entry,le->deps);unsigned h2=sceKernelGetSystemTimeLow();g3HitUs[1]+=h2-h1;
@@ -763,7 +877,7 @@ static void ProcessCommandList(draw_msg_t *msg){
 #ifdef PSP_NATIVE_LIST_CACHE_VERIFY
         verify=le;goto record_anyway;   /* oracle: decode normally, then compare with the entry */
 #endif
-        if(le->nverts){G3SIM_ReplayRawBegin();G3ListDrawDirect(le->verts,le->nverts);}
+        ReplayGeometry(le);
 #ifdef PSP_NATIVE_G3_STATS
         unsigned h3=sceKernelGetSystemTimeLow();g3HitUs[2]+=h3-h2;
 #endif
@@ -771,6 +885,7 @@ static void ProcessCommandList(draw_msg_t *msg){
 #ifdef PSP_NATIVE_G3_STATS
         g3HitUs[3]+=sceKernelGetSystemTimeLow()-h3;
 #endif
+        if(le->lastUse!=listFrame) listLRU.touch(le-listTable);
         le->lastUse=listFrame;le->mismatches=0;listHits++;listHitVerts+=le->nverts;G3StatsList(listPtr,listSize);G3CAT_END(0);
 #ifdef PSP_NATIVE_LIST_TRACE
         if(lt)printf("[LT] f=%u ptr=%p size=%u hit=1 n=%u polys=%u\n",listFrame,listPtr,listSize,le->nverts,le->polys);
@@ -779,29 +894,73 @@ static void ProcessCommandList(draw_msg_t *msg){
       }
       /* Same address, different bytes or state: a dynamic buffer. Re-record a few times, then
          leave it alone for a while so a per-frame buffer does not churn the cache. */
+#ifdef PSPOKE_FULLDEX
+      // Map slots rotate. Transfer ownership of the old immutable buffers
+      // into the bounded content cache without copying or freeing GE data.
+      if(fieldWide3D && le->nverts>=48 && le->lastUse!=listFrame){
+          unsigned bytes=le->size+le->nverts*sizeof(GuVertex);
+          unsigned hash=ContentHash(le->src,le->size);
+          ContentMakeRoom(bytes);
+          ListEntry *saved=ContentSlotFor(hash);
+          *saved=*le;
+          saved->ptr=nullptr;
+          ContentInsert(saved,hash);
+          ListDetach(le);
+      } else
+#endif
       ListRelease(le);
       le->lastUse=listFrame;if(++le->mismatches>=4){le->mismatches=0;le->skipUntil=listFrame+300;listVolatile++;}
     }
+    // Reject mixed command streams before hashing. Scratch buffers with
+    // known geometry can defer the full scan until a verified miss.
+    bool deferScan=le && le->mismatches;
 #ifdef OPT_PRESCAN
-    prePure=ListAllPure(listPtr,listSize);
+    if(cacheCandidate && !deferScan) prePure=ListAllPure(listPtr,listSize);
 #endif
-    contentTry=prePure&&G3SIM_ReplayEligible()&&listSize<=kListMaxOne&&listSize>=8&&!(le&&le->impure);
-    if(contentTry){contentH=ContentHash(listPtr,listSize);ListEntry*ce=ContentFind(listSize,contentH);
-      if(ce&&G3FastEqual(ce->src,listPtr,listSize)&&(!(ce->deps&G3DEP_PREV)||(prevXYZ.x==ce->prevIn.x&&prevXYZ.y==ce->prevIn.y&&prevXYZ.z==ce->prevIn.z))&&G3SIM_EntryStateMatches(&ce->entry,ce->deps)){
+    contentTry=cacheCandidate&&prePure&&G3SIM_ReplayEligible()&&!(le&&le->impure);
+    if(contentTry){contentH=ContentHash(listPtr,listSize);ListEntry*ce=ContentFind(listPtr,listSize,contentH);
+      bool shared=false;
+#ifdef PSPOKE_FULLDEX
+      if(!ce && fieldWide3D){
+          unsigned index=geometryHint[contentH&2047];
+          if(index){
+              ListEntry *candidate=&listTable[index-1];
+              if(candidate->src && candidate->size==listSize &&
+                 candidate->impureSig==contentH &&
+                 (!(candidate->deps&G3DEP_PREV) ||
+                  (prevXYZ.x==candidate->prevIn.x && prevXYZ.y==candidate->prevIn.y && prevXYZ.z==candidate->prevIn.z)) &&
+                 G3SIM_EntryStateMatches(&candidate->entry,candidate->deps) &&
+                 G3FastEqual(candidate->src,listPtr,listSize)){
+                  ce=candidate;
+                  shared=true;
+                  sharedHits++;
+              }
+          }
+      }
+#endif
+      if(ce){
+        fieldReused+=ce->nverts;
 #ifdef PSP_NATIVE_LIST_CACHE_VERIFY
         verify=ce;goto record_anyway;
 #endif
-        if(ce->nverts){G3SIM_ReplayRawBegin();G3ListDrawDirect(ce->verts,ce->nverts);}
+        ReplayGeometry(ce);
         G3SIM_RestoreSlots(&ce->exit);prevXYZ=ce->prevOut;s_numG3DrawsThisFrame+=ce->polys;
+        if(ce->lastUse!=listFrame){
+            if(shared) listLRU.touch(ce-listTable);
+            else contentLRU.touch(ce-contentTable);
+        }
         ce->lastUse=listFrame;listHits++;contentHits++;listHitVerts+=ce->nverts;G3StatsList(listPtr,listSize);G3CAT_END(0);
         return;
       }
     }
-    rec=prePure&&G3SIM_ReplayEligible()&&listSize<=kListMaxOne&&!(le&&le->impure);
+#ifdef OPT_PRESCAN
+    if(deferScan) prePure=ListAllPure(listPtr,listSize);
+#endif
+    rec=cacheCandidate&&prePure&&G3SIM_ReplayEligible()&&!(le&&le->impure);
 #ifdef PSP_NATIVE_LIST_CACHE_VERIFY
     record_anyway: if(verify)rec=true;
 #endif
-    if(rec){G3SIM_CaptureEntryState(&entryState,~0u);G3ListRecordBegin();}
+    if(rec){geometryMisses++;G3SIM_CaptureEntryState(&entryState,~0u);G3ListRecordBegin();}
 #endif
     unsigned deps=0,seen=0;(void)deps;(void)seen;   /* seen: 1 texcoord, 2 colour/normal, 4 full vertex */
     // Process a command List
@@ -984,11 +1143,22 @@ static void ProcessCommandList(draw_msg_t *msg){
         return;
       }
 #endif
-      if(!ok){if(uncacheable){ListEntry*e=ListSlotFor(listPtr);if(e){e->impure=1;e->impureSize=listSize;e->impureSig=ListSig(listPtr,listSize);e->lastUse=listFrame;}}return;}
+      if(!ok){failedRecords++;if(uncacheable){ListEntry*e=ListSlotFor(listPtr);if(e){e->impure=1;e->impureSize=listSize;e->impureSig=ListSig(listPtr,listSize);e->lastUse=listFrame;}}return;}
       bool toContent=le&&(le->skipUntil>listFrame||le->mismatches>0);
-      ListEntry*e;
-      if(toContent){ContentMakeRoom(listSize+n*sizeof(GuVertex));if(!contentH)contentH=ContentHash(listPtr,listSize);e=ContentSlotFor(contentH);}
-      else{if(le&&le->skipUntil>listFrame)return;ListMakeRoom(listSize+n*sizeof(GuVertex));e=ListSlotFor(listPtr);}
+      // A full address probe range must not force repeated decoding.
+      // Use the content cache, with the same byte and state checks.
+      ListEntry *e=toContent?nullptr:ListSlotFor(listPtr);
+      if(!toContent && !e && contentH){
+          toContent=true;
+          overflowRecords++;
+      }
+      if(toContent){
+          ContentMakeRoom(listSize+n*sizeof(GuVertex));
+          if(!contentH)contentH=ContentHash(listPtr,listSize);
+          e=ContentSlotFor(contentH);
+      } else if(e){
+          ListMakeRoom(listSize+n*sizeof(GuVertex));
+      }
       if(!e)return;
       e->src=(u8*)malloc(listSize);e->verts=n?(GuVertex*)memalign(16,n*sizeof(GuVertex)):nullptr;
       if(!e->src||(n&&!e->verts)){free(e->src);free(e->verts);e->src=nullptr;e->verts=nullptr;return;}
@@ -1000,16 +1170,22 @@ static void ProcessCommandList(draw_msg_t *msg){
        if(deps&G3DEP_TEX){m.texS=entryState.texS;m.texT=entryState.texT;}
        if(deps&G3DEP_TEXCOORD){m.transform=entryState.transform;if(m.transform==1)memcpy(m.texMtx,entryState.texMtx,sizeof m.texMtx);}
        entryState=m;}
+      e->bounds.scanned=0;
       e->size=listSize;e->nverts=n;e->polys=s_numG3DrawsThisFrame-polys0;e->entry=entryState;e->deps=deps;e->prevIn=prevIn;e->prevOut=prevXYZ;G3SIM_CaptureSlots(&e->exit);
       e->lastUse=listFrame;e->impure=0;listRecords++;
-      if(toContent){e->ptr=nullptr;e->impureSig=contentH;contentBytes+=listSize+n*sizeof(GuVertex);contentStores++;}
-      else{listEntries++;listBytes+=listSize+n*sizeof(GuVertex);if(listBytes>listHighBytes)listHighBytes=listBytes;}
+      if(toContent){e->ptr=nullptr;ContentInsert(e,contentH);contentStores++;}
+      else{
+          if(contentH){
+              e->impureSig=contentH;
+              geometryHint[contentH&2047]=(unsigned short)(e-listTable+1);
+          }
+          listLRU.append(e-listTable);listEntries++;listBytes+=listSize+n*sizeof(GuVertex);if(listBytes>listHighBytes)listHighBytes=listBytes;}
     }
 #endif
 }
 extern "C" void PSPNativeG3CommandsBorrowed(const void*source,unsigned bytes){
  draw_msg_t msg;msg.type=DRAW_CMD_G3_CMD_LIST;msg.size=bytes;msg.data.ptr=const_cast<void*>(source);
- bool outer=profileDepth++==0;bool sample=outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;
+ bool outer=profileDepth++==0;bool sample=sampleCommands&&outer&&((++profOuterN&7)==0);unsigned t=sample?sceKernelGetSystemTimeLow():0;
  ProcessCommandList(&msg);--profileDepth;
  if(sample)g3ProfUs+=(sceKernelGetSystemTimeLow()-t)*8;g3ProfCalls++;
 }

@@ -49,7 +49,103 @@ static void PerfLine(void){
  perf.game=perf.idle=perf.audio=perf.render=perf.g3=perf.ge3d=perf.ge2d=perf.bind=perf.draw2d=0;
  perf.texBinds=perf.texHits=perf.texMisses=perf.texCmp=perf.texEvict=perf.fences=0;perf.heapHigh=0;perf.listHits=perf.listRec=perf.listHitVerts=0;
 }
-void PSPNativeFrameInit(void){start=sceKernelGetSystemTimeWide();perf.winStart=start;int result=PSPNativeRenderInit();if(result){printf("[NATIVE] renderer init failed %d\n",result);abort();}if(PSPNativeRenderBegin())abort();PSPNativeMemReport("frame init");}
+#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV)
+extern void FullDexTakeReads(unsigned*,unsigned*,unsigned*);
+static int profileRide;
+#ifdef FULLDEX_RIDE_MAPS
+// Count logical terrain reads even when the ROM block cache serves them.
+// NARC reads can run in tasks outside Tick. Never dereference the saved handle.
+static void *terrainArchive;
+static unsigned tickUs,landUs,terrainBytes;
+extern void *LandDataManager_GetLandDataNARC(void *);
+extern void __real_LandDataManager_Tick(void *,void *);
+extern void __real_LandDataManager_RenderLoadedMaps(const void *,void *);
+extern void __real_NARC_ReadFile(void *,unsigned,void *);
+
+void __wrap_LandDataManager_Tick(void *field,void *manager){
+ if(!profileRide)return __real_LandDataManager_Tick(field,manager);
+ terrainArchive=LandDataManager_GetLandDataNARC(manager);
+ unsigned startUs=sceKernelGetSystemTimeLow();
+ __real_LandDataManager_Tick(field,manager);
+ tickUs+=sceKernelGetSystemTimeLow()-startUs;
+}
+void __wrap_LandDataManager_RenderLoadedMaps(const void *manager,void *attrs){
+ if(!profileRide)return __real_LandDataManager_RenderLoadedMaps(manager,attrs);
+ unsigned startUs=sceKernelGetSystemTimeLow();
+ __real_LandDataManager_RenderLoadedMaps(manager,attrs);
+ landUs+=sceKernelGetSystemTimeLow()-startUs;
+}
+void __wrap_NARC_ReadFile(void *archive,unsigned bytes,void *dest){
+ if(profileRide && archive==terrainArchive)terrainBytes+=bytes;
+ __real_NARC_ReadFile(archive,bytes,dest);
+}
+#endif
+static void RideFrame(unsigned now,unsigned present){
+ static unsigned presentTotal,slowPresent,peakPresent;
+ static unsigned prev,n,slow,worst,io,blocks,seeks,worstIO,worstGE,wait,total;
+ unsigned us,b,s,ge2,ge3,fences;
+ FullDexTakeReads(&us,&b,&s);
+ PSPNativeRenderGeProfile(&ge2,&ge3,&fences);
+ unsigned dt=now-prev;
+ prev=now;
+#ifdef FULLDEX_RIDE_MAPS
+ extern void FullDexGeometryCounts(unsigned*,unsigned*);
+ extern unsigned FullDexTextureHints(void);
+ static unsigned missTotal,slowMiss,sharedTotal,bindTotal,hintTotal,decodeTotal,slowDecode,evictTotal;
+ unsigned misses,shared,binds,decodes,evicted;
+ FullDexGeometryCounts(&shared,&misses);
+ PSPNativeG3TexProfile(&binds,0,&decodes,0,&evicted);
+ unsigned hints=FullDexTextureHints();
+ static unsigned near,loading,slowLoading,slowIO,ticks,draws,slowTicks,slowDraws,peakTick,peakDraw;
+ unsigned tick=tickUs,draw=landUs,bytes=terrainBytes;
+ tickUs=landUs=terrainBytes=0;
+#endif
+ if(!frames || dt>1000000)return;
+#ifdef FULLDEX_RIDE_MAPS
+ missTotal+=misses; sharedTotal+=shared; bindTotal+=binds; hintTotal+=hints;
+ decodeTotal+=decodes; evictTotal+=evicted;
+ if(dt>42000){slowMiss+=misses;slowDecode+=decodes;}
+ // Include the read frame and five following frames for deferred model setup.
+ if(bytes)near=6;
+ ticks+=tick;
+ draws+=draw;
+ if(near){loading++;slowLoading+=dt>42000;near--;}
+ if(dt>42000){slowIO+=b!=0;slowTicks+=tick;slowDraws+=draw;}
+ if(dt>worst){peakTick=tick;peakDraw=draw;}
+#endif
+ n++;total+=dt;io+=us;blocks+=b;seeks+=s;wait+=ge2+ge3;
+ presentTotal+=present;
+ if(dt>42000){slow++;slowPresent+=present;}
+ if(dt>worst){worst=dt;peakPresent=present;worstIO=us;worstGE=ge2+ge3;}
+ if(n==300){
+  PSPNativeMemLog("[RIDE] frame=%u avg_us=%u over42ms=%u peak_us=%u peak_read_us=%u peak_ge_wait_us=%u total_read_us=%u total_ge_wait_us=%u blocks=%u seeks=%u avg_present_us=%u slow_present_us=%u peak_frame_present_us=%u",
+    frames,total/n,slow,worst,worstIO,worstGE,io,wait,blocks,seeks,presentTotal/n,slow?slowPresent/slow:0,peakPresent);
+#ifdef FULLDEX_RIDE_MAPS
+  extern void FullDexFieldStats(unsigned*,unsigned*,unsigned*);
+  unsigned culled,reused,evictions;
+  FullDexFieldStats(&culled,&reused,&evictions);
+  PSPNativeMemLog("[MAP] frame=%u near_read_frames=%u slow_near_read=%u slow_with_card=%u avg_tick_us=%u slow_tick_us=%u peak_frame_tick_us=%u avg_draw_us=%u slow_draw_us=%u peak_frame_draw_us=%u culled_lists=%u content_vertices=%u budget_evictions=%u",
+    frames,loading,slowLoading,slowIO,ticks/n,slow?slowTicks/slow:0,peakTick,draws/n,slow?slowDraws/slow:0,peakDraw,culled,reused,evictions);
+  extern void FullDexRecordCounts(unsigned*,unsigned*,unsigned*);
+  unsigned failed,overflow,probes;
+  FullDexRecordCounts(&failed,&overflow,&probes);
+  PSPNativeMemLog("[CACHE] frame=%u geometry_misses=%u slow_misses=%u shared_hits=%u binds=%u first_hits=%u decodes=%u slow_decodes=%u texture_evictions=%u rejected=%u overflow=%u probe_evictions=%u",
+    frames,missTotal,slowMiss,sharedTotal,bindTotal,hintTotal,decodeTotal,slowDecode,evictTotal,failed,overflow,probes);
+  missTotal=slowMiss=sharedTotal=bindTotal=hintTotal=decodeTotal=slowDecode=evictTotal=0;
+  loading=slowLoading=slowIO=ticks=draws=slowTicks=slowDraws=peakTick=peakDraw=0;
+#endif
+  presentTotal=slowPresent=peakPresent=0;
+  n=slow=worst=io=blocks=seeks=worstIO=worstGE=wait=total=0;
+  prev=sceKernelGetSystemTimeLow();
+ }
+}
+#endif
+void PSPNativeFrameInit(void){
+#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV)
+ FILE *marker=fopen("ride-profile.txt","r");
+ if(marker){profileRide=1;fclose(marker);}
+#endif
+ start=sceKernelGetSystemTimeWide();perf.winStart=start;int result=PSPNativeRenderInit();if(result){printf("[NATIVE] renderer init failed %d\n",result);abort();}if(PSPNativeRenderBegin())abort();PSPNativeMemReport("frame init");}
 void PSPNativeFrameComplete(void){
  PSPNativeWMPump();   /* wireless callbacks (services/wm_absent.c), between frames like the DS FIFO interrupt */
  unsigned long long now=sceKernelGetSystemTimeWide();if(last)gameUs+=now-last;
@@ -63,9 +159,18 @@ void PSPNativeFrameComplete(void){
 #ifdef PSP_NATIVE_AUDIO_FIXEDCLOCK
  PSPNativeSoundAdvance(33333);   /* verification builds only: deterministic dumps */
 #else
- {unsigned long long d=last?now-last:33333ULL;if(d<4000ULL)d=4000ULL;else if(d>66666ULL)d=66666ULL;PSPNativeSoundAdvance((unsigned)d);}
+ // The game profiler resets last after presentation. Audio needs the full
+ // interval between pumps, including presentation and the previous mix.
+ static unsigned long long lastAudio;
+ unsigned long long elapsed=lastAudio?now-lastAudio:33333ULL;
+ lastAudio=now;
+ PSPNativeSoundAdvance(elapsed>66666ULL?66666u:(unsigned)elapsed);
 #endif
  unsigned long long a=sceKernelGetSystemTimeWide();audioUs+=a-now;
+#ifdef PSPOKE_FULLDEX
+ extern void FullDexLeaderCosts(unsigned,unsigned);
+ if(last)FullDexLeaderCosts((unsigned)(now-last),(unsigned)(a-now));
+#endif
  /* Fast-forward: SELECT+SQUARE (input.c) runs the game clock at 2x; sound stays real-time. ">>" in the corner while on
     (DEV builds keep their fps counter there instead). */
  {extern unsigned PSPNativeInputFastForwardToggles(void);extern void PSPNativeVBlankSetSpeed(unsigned);static int ff;
@@ -75,7 +180,13 @@ void PSPNativeFrameComplete(void){
 #endif
   }}
  unsigned keys;int mode,down,x,y;PSPNativeInputGetRenderState(&keys,&mode,&down,&x,&y);PSPNativeRenderSetInput(keys,mode,down,x,y);
- int result=PSPNativeRenderPresentNoWait();if(result){printf("[NATIVE] unsupported renderer state %d\n",result);abort();}
+ // Display a temporary notice without replacing the speed indicator.
+ extern const char *PSPNativeWirelessNotice(void);
+ const char *notice=PSPNativeWirelessNotice();
+ char previous[128];
+ if(notice){memcpy(previous,PSPNativeOverlayText,sizeof previous);strcpy(PSPNativeOverlayText,notice);}
+ int result=PSPNativeRenderPresentNoWait();if(notice)memcpy(PSPNativeOverlayText,previous,sizeof previous);
+ if(result){printf("[NATIVE] unsupported renderer state %d\n",result);abort();}
 #ifdef PSP_NATIVE_FRAME_DUMP
  /* TEST ONLY: raw dumps of the composed main engine (256x192) and the 3D buffer at chosen frames. */
  {extern unsigned PSPNativeRenderFrameCount(void);unsigned f=PSPNativeRenderFrameCount();
@@ -83,7 +194,11 @@ void PSPNativeFrameComplete(void){
    extern void*sceGeEdramGetAddr(void);char name[64];snprintf(name,64,"dump%05u.raw",f);FILE*fp=fopen(name,"wb");
    if(fp){const unsigned char*b=(const unsigned char*)sceGeEdramGetAddr();fwrite(b+0x158000,1,256*192*4,fp);fwrite(b+0x188000,1,256*192*4,fp);fwrite(b+0x110000,1,256*192*4,fp);fclose(fp);}}}
 #endif
- renderUs+=sceKernelGetSystemTimeWide()-a;frames++;
+ renderUs+=sceKernelGetSystemTimeWide()-a;
+#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV)
+ if(profileRide){unsigned end=sceKernelGetSystemTimeLow();RideFrame(end,end-(unsigned)a);}
+#endif
+ frames++;
 #ifdef PSP_NATIVE_BURN_US
  {unsigned long long t=sceKernelGetSystemTimeWide();while(sceKernelGetSystemTimeWide()-t<PSP_NATIVE_BURN_US){}} /* TEST ONLY: timing-sensitivity probe */
 #endif

@@ -30,7 +30,7 @@ static void StopTimer(u32 ch,u32 capture,u32 alarm,u32 flags){if(capture||alarm)
 static void ReadDriverInfo(SNDDriverInfo*out){memcpy(&out->work,&SNDi_Work,sizeof(SNDi_Work));memcpy(out->chCtrl,s_SIM_sndcnt,sizeof(out->chCtrl));out->workAddress=&SNDi_Work;out->lockedChannels=SND_GetLockedChannel(0);}
 void PSPNativeSoundInit(void){if(initialized)return;SND_ExChannelInit();SND_SeqInit();s_reg_SND_SOUNDCNT=0x807f;initialized=TRUE;
 #ifdef PSP_NATIVE_SAS
- {extern int PSPNativeSasInit(void);extern void PSPNativeMemLog(const char*,...);int ok=PSPNativeSasInit()==0;PSPNativeMemLog("[AUDIO] init output=%s (sceSasCore)",ok?"ready":"unavailable");}
+ {extern int PSPNativeSasInit(void);extern void PSPNativeMemLog(const char*,...);int ok=PSPNativeSasInit()==0;PSPNativeMemLog("[AUDIO] init output=%s",ok?"ready":"unavailable");}
 #endif
 }
 void PXI_InitFifo(void){PSPNativeSoundInit();}

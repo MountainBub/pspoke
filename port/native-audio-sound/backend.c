@@ -88,8 +88,8 @@ void PSPNativeSoundInit(void){if(initialized)return;SND_ExChannelInit();SND_SeqI
  extern int PSPNativeSoundSilent;
 #ifdef PSP_NATIVE_SAS
  { extern int PSPNativeSasInit(void); outputReady = (PSPNativeSasInit() == 0); }
- PSPNativeSoundSilent = 1;   /* the CPU mixer never runs: channels advance silently, sceSas plays them */
- PSPNativeMemLog("[AUDIO] init output=%s (sceSasCore) sound=%s", outputReady ? "ready" : "unavailable", outputReady ? "on" : "off");
+ PSPNativeSoundSilent = 1;   /* channel state advances here, the output thread mixes snapshots */
+ PSPNativeMemLog("[AUDIO] init output=%s sound=%s", outputReady ? "ready" : "unavailable", outputReady ? "on" : "off");
  return;
 #endif
  outputReady = (PSPNativeAudioOutInit() == 0);

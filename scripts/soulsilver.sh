@@ -2,8 +2,15 @@
 # soulsilver.sh ROM DEV : build Pokémon SoulSilver for PSP. Reuses the SDK/services built for the shared tree.
 source "$(dirname "$0")/phases.sh"
 ROM="$1"; DEV="${2:-0}"
-phase_base; phase_generated; phase_services; phase_libraries
+phase_base; phase_generated; refresh_runtime; phase_services; phase_libraries
 C="$T/soulsilver-native-core"; P="$C/nitromain-perf"
+
+F="$T/soulsilver-native-assets/render-fastcompare"
+cp -f "$ROOT"/port/soulsilver-native-assets/render-fastcompare/{Makefile,*.cpp,*.h} "$F/"
+cp -f "$ROOT"/port/native-sound-audio/{Makefile,backend.c,sas_out.c} "$T/native-sound-audio/"
+cp -f "$ROOT/port/soulsilver-native-core/nitromain-perf/ss_layout.h" "$P/"
+cp -f "$ROOT"/port/soulsilver-native-core/nitromain-perf/{frame,main,romfs,ss_memlog,fieldmap_native,input}.c "$P/"
+sed -e "s|@WORK@|$T|g" -e "s|@PSPDEV@|$PSPDEV|g" "$ROOT/port/soulsilver-native-core/nitromain-perf/Makefile" > "$P/Makefile"
 
 if ! done_ soulsilver-prepare; then
   log "Preparing the HeartGold/SoulSilver decompilation"
@@ -40,9 +47,7 @@ if ! done_ soulsilver-game; then
   # Overlay-id headers normally come from the Platinum pipeline (ov-generate); a SoulSilver-only build makes them here.
   step ss-overlay-ids  bash -c "cd '$T/native-audio-app/overlays' && [ -f include/nitro/fs/native_overlay_ids.h ] || python3 generate.py --headers-only"
   step ss-services     make -C "$T/native-audio-app" owner_lock.o backup.o audio_bank.o audio_loader.o audio_seq.o audio_exchannel.o audio_channel.o offline.o gx_dma.o threads.o alarms.o mi_memory.o mi_dma.o backing.o graphics_registers.o power.o mic_pm.o os_sync.o sdl_threads.o ctrdg_absent.o
-  step ss-sound-engine make -C "$T/native-sound-audio" audio_backend.o audio_engine.o sas_out.o
   for o in owner_lock backup audio_bank audio_loader audio_seq audio_exchannel audio_channel offline gx_dma threads alarms mi_memory mi_dma backing graphics_registers power mic_pm os_sync sdl_threads ctrdg_absent; do cp -f "$T/native-audio-app/$o.o" "$P/"; done
-  cp -f "$T/native-sound-audio/audio_backend.o" "$T/native-sound-audio/audio_engine.o" "$T/native-sound-audio/sas_out.o" "$P/"
   cp -f "$T/soulsilver-native-billboards/bootstrap.o" "$P/billboard_bootstrap.o"
   cp -f "$T/native-audio-app/libsdk-filtered.a.base" "$P/libsdk-filtered-ss.a"
   step ss-sdk          psp-objcopy --weaken-symbol=MTX_Copy33To43_ --weaken-symbol=MTX_Copy33To44_ --weaken-symbol=MTX_Copy43To44_ --weaken-symbol=MTX_Scale33_ --weaken-symbol=MTX_Scale43_ --weaken-symbol=MTX_Scale44_ --weaken-symbol=MTX_Transpose33_ --weaken-symbol=MTX_Transpose43_ --weaken-symbol=MTX_Transpose44_ "$P/libsdk-filtered-ss.a"
@@ -54,15 +59,26 @@ fi
 # Quality-of-life switches: rebuild the game files they touch every time (see build.sh --no-* flags). scrcmd_c.c holds
 # the script command table (data/fieldmap/script_cmd_table.h) that the repel prompt adds commands 853/854 to.
 qol_header
+# Instrument a separate copy so repeated builds never modify the staged source.
+sed -e '/^    case START_MENU_STATE_HANDLE_INPUT:/a\        { extern void FullDexStartMenu(void); FullDexStartMenu(); }' \
+    -e '/^    case START_MENU_STATE_SAVE:/a\        { extern void FullDexBottom(void); FullDexBottom(); }' \
+    -e '/^    case START_MENU_STATE_7:/a\        { extern void FullDexBottom(void); FullDexBottom(); }' \
+    "$C/src/start_menu.c" > "$C/src/ss_start_menu.c"
+step ss-menu-layout bash -c "cd '$C' && bash rebuild_game_object.sh src/ss_start_menu.c start_menu.o none"
 step ss-qol          bash -c "cd '$C' && for f in 'src/text.c text.o none' 'src/item.c item.o none' 'src/pokemon.c pokemon.o none' 'src/script_manager.c script_manager.o none' 'src/scrcmd_c.c scrcmd_c.o none' 'src/move.c move.o none' 'src/party_menu_items.c party_menu_items.o none' 'src/field/scrcmd_message.c field__scrcmd_message.o 1'; do bash rebuild_game_object.sh \$f || exit 1; done"
 log "Linking SoulSilver EBOOT (DEV=$DEV)"
-F="$T/soulsilver-native-assets/render-fastcompare"
+cp -f "$ROOT/port/soulsilver-native-overlays/overlay.c" "$T/soulsilver-native-overlays/overlay.c"
+step ss-layout-overlay make -C "$P" overlay.o
+step ss-network make -C "$T/native-audio-app" ss_wm.o power.o
+cp -f "$T/native-audio-app/"{ss_wm,power}.o "$P/"
+step ss-sound-engine make -C "$T/native-sound-audio" audio_backend.o audio_engine.o sas_out.o
+cp -f "$T/native-sound-audio/"{audio_backend,audio_engine,sas_out}.o "$P/"
 cp -f "$T/native-render-opt/native_gpu.o" "$T/native-render-opt/GPU2D_Soft.o" "$F/"
 rm -f "$F"/{render-gu2d,g3_backend,frontend,g3_handler,window_adapter}.o "$F/libnative-render-gu2d.a"
 step ss-renderer     bash -c "cd '$F' && make DEV='$DEV' libnative-render-gu2d.a window_adapter.o"
 cp -f "$F/libnative-render-gu2d.a" "$P/libss-render.a"; cp -f "$F/window_adapter.o" "$P/window_adapter.o"
-rm -f "$P"/{frame,main,osk}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
-step ss-app          make -C "$P" PSP_NATIVE_PROBE_FRAMES=0 PSP_NATIVE_PLAY=1 DEV="$DEV" $(art_args soulsilver "$P")
+rm -f "$P"/{frame,main,osk,ss_memlog,romfs,input,fieldmap_native}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
+step ss-app          make -C "$P" PSP_EBOOT_TITLE="SoulSilver v$(cat "$ROOT/VERSION")" PSP_NATIVE_PROBE_FRAMES=0 PSP_NATIVE_PLAY=1 DEV="$DEV" $(art_args soulsilver "$P")
 OUT=$(dist_dir soulsilver "$DEV" NativeSoulSilver); mkdir -p "$OUT"; cp -f "$P/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-dual}" > "$OUT/pspoke.cfg"
 python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-soulsilver.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-soulsilver.json)"
 log "Done: $OUT/EBOOT.PBP"

@@ -11,6 +11,8 @@ for rel in sys.argv[1:]:
  local=p/'source'/rel.replace('/','__');src=r/'src'/rel;i=mapping.get(rel)
  obj=p/'objects'/(rel[:-2].replace('/','__')+'.o')
  cmd=flags+['-I'+str(src.parent)]+(['-DPSP_NATIVE_OV_ID='+str(i)] if i is not None else [])+['-Wreturn-type','-c',str(local),'-o',str(obj)]
+ if rel=="applications/naming_screen.c" and "FullDexNaming(" in local.read_text():
+  cmd+=["-fsanitize=bounds,null,alignment","-fno-sanitize-recover=all"]
  q=subprocess.run(cmd,cwd=r,capture_output=True,text=True);print(rel,'rc',q.returncode);print('\n'.join(l for l in q.stderr.splitlines() if 'error' in l or 'warning: implicit' in l or 'Wreturn' in l))
  if q.returncode:sys.exit(1)
  if i is not None:

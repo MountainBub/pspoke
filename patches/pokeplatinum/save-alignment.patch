@@ -1,0 +1,31 @@
+--- a/include/struct_defs/pokemon.h
++++ b/include/struct_defs/pokemon.h
+@@ -73,7 +73,7 @@
+ /**
+  * @brief Block C of the BoxPokemon data structure
+  */
+-typedef struct PokemonDataBlockC {
++typedef struct __attribute__((packed, aligned(4))) PokemonDataBlockC {
+     /* 0x00 */ charcode_t nickname[MON_NAME_LEN + 1]; //!< The Pokemon's nickname.
+ 
+     /* 0x16 */ u8 unused;
+--- a/include/system_data.h
++++ b/include/system_data.h
+@@ -5,7 +5,7 @@
+ 
+ #include "savedata.h"
+ 
+-typedef struct GameTime {
++typedef struct __attribute__((packed, aligned(4))) GameTime {
+     BOOL canary;
+     RTCDate date;
+     RTCTime time;
+@@ -15,7 +15,7 @@
+     u32 penaltyInMinutes;
+ } GameTime;
+ 
+-typedef struct SystemData {
++typedef struct __attribute__((packed, aligned(4))) SystemData {
+     s64 rtcOffset;
+     u8 macAddress[6];
+     u8 ownerBirthMonth;

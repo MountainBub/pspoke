@@ -621,6 +621,17 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
 
     Camera_PushLookAtToNNSGlb();
 
+    // Keep the player and follower at their DS scale. Map geometry,
+    // props and billboards all use the same expanded projection.
+    extern int FullDexField(void);
+    const BOOL wide = GX_GetDispSelect() == GX_DISP_SELECT_MAIN_SUB && FullDexField();
+    MtxFx44 originalProjection = NNS_G3dGlb.projMtx;
+    if (wide) {
+        MtxFx44 view = originalProjection;
+        view._00 = FX_Mul(view._00, (34 * FX32_ONE + 22) / 45);
+        NNS_G3dGlbSetProjectionMtx(&view);
+    }
+
     MapLoadManager_RenderLoadedMaps(fieldSystem->mapLoadManager, fieldSystem->modelAttributes);
 
     ov01_021F3C9C(fieldSystem->mapPropManager, fieldSystem->areaDataManager);
@@ -650,6 +661,7 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
     NNS_G3dGlbFlushP();
 
     Field3dObjectTaskManager_RunDrawTasks(fieldSystem->unk4->field3dObjectTaskManager);
+    if (wide) NNS_G3dGlbSetProjectionMtx(&originalProjection);
     RequestSwap3DBuffers(GX_SORTMODE_AUTO, gG3dDepthBufferingMode);
 }
 

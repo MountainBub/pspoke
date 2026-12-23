@@ -1,0 +1,2039 @@
+--- a/applications__pokedex__pokedex_main.c
++++ b/applications__pokedex__pokedex_main.c
+@@ -124,6 +124,8 @@
+ 
+ int PokedexMain_Main(ApplicationManager *appMan, int *state)
+ {
++    extern void FullDexPair(void);
++    FullDexPair();
+     PokedexApp **appPtr = ApplicationManager_Data(appMan);
+ 
+     switch (*state) {
+--- a/applications__pc_boxes__box_app_manager.c
++++ b/applications__pc_boxes__box_app_manager.c
+@@ -239,6 +239,8 @@
+ 
+ BOOL BoxAppMan_Main(ApplicationManager *appMan, int *state)
+ {
++    extern void FullDexPair(void);
++    FullDexPair();
+     BoxApplicationManager *boxAppMan = ApplicationManager_Data(appMan);
+ 
+     if (boxAppMan->boxApplicationAction != NULL) {
+--- a/applications__trainer_case__main.c
++++ b/applications__trainer_case__main.c
+@@ -202,4 +202,6 @@
+ };
+ 
++extern void FullDexPair(void);
++
+ BOOL TrainerCaseApp_Init(ApplicationManager *appMan, int *state)
+ {
+@@ -297,5 +299,6 @@
+     NetworkIcon_InitIfConnected();
+     Sound_SetPlayerVolume(PLAYER_FIELD, SOUND_VOLUME_MAX / 3);
++    FullDexPair();
+     StartScreenFade(FADE_SUB_THEN_MAIN, FADE_TYPE_DOWNWARD_IN, FADE_TYPE_DOWNWARD_IN, COLOR_BLACK, 6, 1, HEAP_ID_TRAINER_CASE);
+     NARC_dtor(narc);
+ 
+@@ -305,4 +308,5 @@
+ BOOL TrainerCaseApp_Main(ApplicationManager *appMan, int *state)
+ {
++    FullDexPair();
+     TrainerCaseApp *trainerCaseApp = ApplicationManager_Data(appMan);
+ 
+--- a/applications__party_menu__main.c
++++ b/applications__party_menu__main.c
+@@ -267,4 +267,6 @@
+ };
+ 
++extern void FullDexParty(void);
++
+ static BOOL PartyMenu_Init(ApplicationManager *appMan, int *state)
+ {
+@@ -288,5 +290,6 @@
+     application = NewPartyMenuApplication(appMan);
+ 
++    FullDexParty();
+     StartScreenFade(FADE_MAIN_THEN_SUB, FADE_TYPE_DOWNWARD_IN, FADE_TYPE_DOWNWARD_IN, COLOR_BLACK, 6, 1, HEAP_ID_PARTY_MENU);
+     CheckCancellableMode(application);
+     SetVRAMBanks();
+@@ -350,4 +353,5 @@
+ static BOOL PartyMenu_Main(ApplicationManager *appMan, int *state)
+ {
++    FullDexParty();
+     PartyMenuApplication *partyMenu = ApplicationManager_Data(appMan);
+ 
+--- a/battle_sub_menus__battle_party.c
++++ b/battle_sub_menus__battle_party.c
+@@ -250,6 +250,8 @@
+ 
+ static void BattlePartyTask_Tick(SysTask *task, void *taskParam)
+ {
++    extern void FullDexBottom(void);
++    FullDexBottom();
+     BattleParty *battleParty = taskParam;
+ 
+     switch (battleParty->currentState) {
+--- a/battle_sub_menus__battle_bag.c
++++ b/battle_sub_menus__battle_bag.c
+@@ -152,6 +152,8 @@
+ 
+ static void BattleBagTask_Tick(SysTask *task, void *taskParam)
+ {
++    extern void FullDexBottom(void);
++    FullDexBottom();
+     BattleBag *battleBag = taskParam;
+ 
+     switch (battleBag->currentState) {
+--- a/applications__rowan_intro__rowan_intro_app.c
++++ b/applications__rowan_intro__rowan_intro_app.c
+@@ -2222,6 +2222,15 @@
+         manager->state = RI_STATE_CONTROL_INFO_WAIT_INPUT;
+         break;
+     case RI_STATE_CONTROL_INFO_WAIT_INPUT:
++        {
++            extern void FullDexYesNo(void);
++            FullDexYesNo();
++            if (gSystem.pressedKeys & (PAD_BUTTON_A | PAD_BUTTON_B)) {
++                manager->state = (gSystem.pressedKeys & PAD_BUTTON_A)
++                    ? RI_STATE_CONTROL_INFO_FADE_OUT_START : RI_STATE_CONTROL_INFO_REPEAT;
++                break;
++            }
++        }
+         if (gSystem.pressedKeys) {
+             manager->state = RI_STATE_CONTROL_INFO_DIALOGUE_USE_TOUCHSCREEN;
+             break;
+@@ -2433,7 +2442,11 @@
+         }
+         break;
+     case RI_STATE_PKBL_WAIT_INPUT:
+-        if (RowanIntro_WasPokeballOpened() == TRUE) {
++        {
++            extern void FullDexBall(void);
++            FullDexBall();
++        }
++        if ((gSystem.pressedKeys & PAD_BUTTON_A) || RowanIntro_WasPokeballOpened()) {
+             manager->animData.progressCounter = 0;
+             manager->animDelayUpdateCounter = 0;
+             {
+--- a/battle__battle_subscreen.c
++++ b/battle__battle_subscreen.c
+@@ -838,10 +838,36 @@
+     { 0xFFFF, 0xFFFF },
+ };
+ 
++// Keep prepared command text scoped to this subscreen, including bag returns.
++typedef struct {
++    BattleSubscreen screen;
++    TextWindowLayout labels[4];
++    int ready;
++} FullDexSubscreen;
++
++static void PrepareNextCommand(FullDexSubscreen *ext)
++{
++    static const int ids[] = { BattleStrings_Text_Fight, BattleStrings_Text_Bag,
++        BattleStrings_Text_Pokemon, BattleStrings_Text_Run };
++    static const TextColor colors[] = { TEXT_COLOR(1, 2, 3), TEXT_COLOR(4, 5, 6),
++        TEXT_COLOR(7, 8, 9), TEXT_COLOR(10, 11, 12) };
++    int i = ext->ready;
++    if (i >= 4) return;
++    BattleSystem *sys = ext->screen.battleSys;
++    if (BattleSystem_GetBattleType(sys) & (BATTLE_TYPE_SAFARI | BATTLE_TYPE_PAL_PARK)) return;
++    MessageLoader *loader = BattleSystem_GetMessageLoader(sys);
++    if (!loader) return;
++    String *label = MessageLoader_GetNewString(loader, ids[i]);
++    if (!label) return;
++    PrepareTextWindow(&ext->screen, label, FONT_SUBSCREEN, &ext->labels[i], colors[i]);
++    String_Free(label);
++    ext->ready++;
++}
++
+ static void *BattleSubscreen_Alloc(void)
+ {
+-    BattleSubscreen *btlSubscreen = Heap_Alloc(HEAP_ID_BATTLE, sizeof(BattleSubscreen));
+-    MI_CpuClear8(btlSubscreen, sizeof(BattleSubscreen));
++    BattleSubscreen *btlSubscreen = Heap_Alloc(HEAP_ID_BATTLE, sizeof(FullDexSubscreen));
++    MI_CpuClear8(btlSubscreen, sizeof(FullDexSubscreen));
+     btlSubscreen->activeMenuConfigIndex = -1;
+ 
+     return btlSubscreen;
+@@ -965,6 +991,11 @@
+ 
+ void BattleSubscreen_Free(BattleSubscreen *btlSubscreen)
+ {
++    FullDexSubscreen *ext = (FullDexSubscreen *)btlSubscreen;
++    for (int i = 0; i < ext->ready; i++) {
++        Window_Remove(&ext->labels[i].window);
++    }
++
+     if (btlSubscreen->suppressActivationSfxPtr) {
+         *btlSubscreen->suppressActivationSfxPtr = btlSubscreen->suppressActivationSfx;
+     }
+@@ -1296,6 +1327,19 @@
+             buttonIndex = BattleSystem_MenuKeys(btlSubscreen);
+             isKeyInput++;
+         }
++    }
++
++    // Follow the game's own cursor, including the CANCEL row.
++    extern void FullDexBattle(int panel, int selected);
++    const unsigned x = btlSubscreen->cursor.x, y = btlSubscreen->cursor.y;
++    if (battleMenuConfig->touchScreenRects == sFirstBattleMenuTouchRects) {
++        FullDexBattle(1, 0);
++    } else if (battleMenuConfig->touchScreenRects == sActionMenuTouchRects) {
++        FullDexBattle(2, x < 3 && y < 2 ? sBattleMenuButtonLayout[y][x] : 0);
++    } else if (battleMenuConfig->touchScreenRects == sMoveSelectMenuTouchRects) {
++        FullDexBattle(3, x < 2 && y < 3 ? (int)sMoveMenuButtonLayout[y][x] - 1 : 0);
++    } else {
++        FullDexBattle(0, 0);
+     }
+ 
+     if (buttonIndex == 0xffffffff) {
+@@ -1463,37 +1507,46 @@
+     MessageLoader *msgLoader = BattleSystem_GetMessageLoader(btlSubscreen->battleSys);
+     btlSubscreen->battlerType = battlerType;
+ 
+-    if (BattleSystem_GetBattleType(btlSubscreen->battleSys) & BATTLE_TYPE_SAFARI) {
+-        fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Ball);
+-        bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bait);
+-        pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Mud);
+-    } else if (BattleSystem_GetBattleType(btlSubscreen->battleSys) & BATTLE_TYPE_PAL_PARK) {
+-        fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_BallPalPark);
+-        bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bait);
+-        pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Mud);
++    FullDexSubscreen *ext = (FullDexSubscreen *)btlSubscreen;
++    if (ext->ready == 4 && !btlSubscreen->isWaitingForPartner) {
++        btlSubscreen->hasCancelButton = FALSE;
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[0], NULL, FONT_SUBSCREEN, TEXT_COLOR(1, 2, 3), 2, 20023, 128, 84, 1, &ext->labels[0]);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[1], NULL, FONT_SUBSCREEN, TEXT_COLOR(4, 5, 6), 2, 20023, 40, 170, 1, &ext->labels[1]);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[2], NULL, FONT_SUBSCREEN, TEXT_COLOR(7, 8, 9), 2, 20023, 216, 170, 1, &ext->labels[2]);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[3], NULL, FONT_SUBSCREEN, TEXT_COLOR(10, 11, 12), 2, 20023, 128, 178, 1, &ext->labels[3]);
+     } else {
+-        fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Fight);
+-        bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bag);
+-        pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Pokemon);
+-    }
+-
+-    if (btlSubscreen->isWaitingForPartner == TRUE) {
+-        runOrCancelText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Cancel);
+-        btlSubscreen->hasCancelButton = TRUE;
+-    } else {
+-        runOrCancelText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Run);
+-        btlSubscreen->hasCancelButton = FALSE;
+-    }
+-
+-    BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[0], fightOrBallText, FONT_SUBSCREEN, TEXT_COLOR(1, 2, 3), 2, 20023, 128, 84, 1, NULL);
+-    BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[1], bagOrBaitText, FONT_SUBSCREEN, TEXT_COLOR(4, 5, 6), 2, 20023, 40, 170, 1, NULL);
+-    BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[2], pokemonOrMudText, FONT_SUBSCREEN, TEXT_COLOR(7, 8, 9), 2, 20023, 216, 170, 1, NULL);
+-    BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[3], runOrCancelText, FONT_SUBSCREEN, TEXT_COLOR(10, 11, 12), 2, 20023, 128, 178, 1, NULL);
+-
+-    String_Free(fightOrBallText);
+-    String_Free(bagOrBaitText);
+-    String_Free(pokemonOrMudText);
+-    String_Free(runOrCancelText);
++        if (BattleSystem_GetBattleType(btlSubscreen->battleSys) & BATTLE_TYPE_SAFARI) {
++            fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Ball);
++            bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bait);
++            pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Mud);
++        } else if (BattleSystem_GetBattleType(btlSubscreen->battleSys) & BATTLE_TYPE_PAL_PARK) {
++            fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_BallPalPark);
++            bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bait);
++            pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Mud);
++        } else {
++            fightOrBallText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Fight);
++            bagOrBaitText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Bag);
++            pokemonOrMudText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Pokemon);
++        }
++
++        if (btlSubscreen->isWaitingForPartner == TRUE) {
++            runOrCancelText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Cancel);
++            btlSubscreen->hasCancelButton = TRUE;
++        } else {
++            runOrCancelText = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Run);
++            btlSubscreen->hasCancelButton = FALSE;
++        }
++
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[0], fightOrBallText, FONT_SUBSCREEN, TEXT_COLOR(1, 2, 3), 2, 20023, 128, 84, 1, NULL);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[1], bagOrBaitText, FONT_SUBSCREEN, TEXT_COLOR(4, 5, 6), 2, 20023, 40, 170, 1, NULL);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[2], pokemonOrMudText, FONT_SUBSCREEN, TEXT_COLOR(7, 8, 9), 2, 20023, 216, 170, 1, NULL);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[3], runOrCancelText, FONT_SUBSCREEN, TEXT_COLOR(10, 11, 12), 2, 20023, 128, 178, 1, NULL);
++
++        String_Free(fightOrBallText);
++        String_Free(bagOrBaitText);
++        String_Free(pokemonOrMudText);
++        String_Free(runOrCancelText);
++    }
+ 
+     if (!(BattleSystem_GetBattleType(btlSubscreen->battleSys) & (BATTLE_TYPE_SAFARI | BATTLE_TYPE_PAL_PARK))) {
+         Pokemon *partyMon = BattleSystem_GetPartyPokemon(btlSubscreen->battleSys, actionData->battler, actionData->partySlot);
+@@ -3097,6 +3150,8 @@
+ static void SysTask_PulseCursorHighlight(SysTask *unused, void *subscreen)
+ {
+     BattleSubscreen *btlSubscreen = subscreen;
++    // One label per frame while the battle introduction is playing.
++    PrepareNextCommand((FullDexSubscreen *)btlSubscreen);
+     PaletteData *plttData = BattleSystem_GetPaletteData(btlSubscreen->battleSys);
+ 
+     if (PaletteData_GetSelectedBuffersMask(plttData)) {
+--- a/overlay005__fieldmap.c
++++ b/overlay005__fieldmap.c
+@@ -677,6 +677,16 @@
+     MtxFx44 v0, v1;
+ 
+     G3_ResetG3X();
++    // Match FullDex's wider field at PSP aspect, keeping vertical framing.
++    extern int FullDexField(void);
++    BOOL expand = GX_GetDispSelect() == GX_DISP_SELECT_MAIN_SUB && FullDexField();
++    MtxFx44 savedProjection;
++    if (expand) {
++        savedProjection = *NNS_G3dGlbGetProjectionMtx();
++        MtxFx44 view = savedProjection;
++        view._00 = FX_Mul(view._00, (34 * FX32_ONE + 22) / 45);
++        NNS_G3dGlbSetProjectionMtx(&view);
++    }
+ 
+     if (fieldSystem->unk_20 == 1) {
+         if (FieldMap_InDistortionWorld(fieldSystem) == TRUE) {
+@@ -691,3 +701,9 @@
+     PokeRadar_ClearIfAllOutOfView(fieldSystem);
++    // Only skip geometry submission. Keep the field task scheduler and
++    // buffer swap running throughout the Gym Leader introduction.
++    extern int FullDexKeepLeaderWorld(void);
++    if (expand && FullDexKeepLeaderWorld()) {
++        goto fieldTasks;
++    }
+     LandDataManager_RenderLoadedMaps(fieldSystem->landDataMan, fieldSystem->areaModelAttrs);
+ 
+@@ -722,6 +738,10 @@
+     }
+ 
++fieldTasks:
+     ov5_021D1B18(fieldSystem->unk_04->unk_04);
++    if (expand) {
++        NNS_G3dGlbSetProjectionMtx(&savedProjection);
++    }
+     G3_RequestSwapBuffers(GX_SORTMODE_AUTO, gBufferMode);
+ }
+ 
+--- a/choose_starter__choose_starter_app.c
++++ b/choose_starter__choose_starter_app.c
+@@ -1007,6 +1007,15 @@
+     }
+ }
+ 
++extern int FullDexStarter(void);
++
++// The preview disc and Pokemon use the software sprite camera, independent
++// of the perspective projection used for the case and balls.
++static fx32 StarterHorizontal(fx32 value)
++{
++    return FullDexStarter() ? FX_Mul(value, (34 * FX32_ONE + 22) / 45) : value;
++}
++
+ static void DrawScene(ChooseStarterApp *app)
+ {
+     G3_ResetG3X();
+@@ -1026,7 +1035,16 @@
+ 
+     {
+         Camera_ComputeViewMatrix();
+-        Draw3DGraphicsWithLightAndColor(app);
++        if (FullDexStarter()) {
++            MtxFx44 saved = *NNS_G3dGlbGetProjectionMtx();
++            MtxFx44 view = saved;
++            view._00 = StarterHorizontal(view._00);
++            NNS_G3dGlbSetProjectionMtx(&view);
++            Draw3DGraphicsWithLightAndColor(app);
++            NNS_G3dGlbSetProjectionMtx(&saved);
++        } else {
++            Draw3DGraphicsWithLightAndColor(app);
++        }
+     }
+ 
+     NNS_G3dGePopMtx(1);
+@@ -1609,7 +1627,7 @@
+     fx32 y = previewWindow->previewAnimation.y.frameCount - (64 * FX32_ONE);
+ 
+     SoftwareSprite_SetPosition(previewWindow->sprite, x >> FX32_SHIFT, y >> FX32_SHIFT);
+-    SoftwareSprite_SetScalingFactors(previewWindow->sprite, previewWindow->previewAnimation.scale.frameCount, previewWindow->previewAnimation.scale.frameCount);
++    SoftwareSprite_SetScalingFactors(previewWindow->sprite, StarterHorizontal(previewWindow->previewAnimation.scale.frameCount), previewWindow->previewAnimation.scale.frameCount);
+ 
+     if (hasFrameCountReachedMax == TRUE || previewWindow->previewAnimation.frameCount < 0) {
+         SysTask_Done(task);
+@@ -1631,6 +1649,7 @@
+ static void StartPreviewWindowAndGraphicsMovements(ChooseStarterApp *app)
+ {
+     fx32 xStart = app->otherSelectionMatrix[app->cursorPosition][0] << FX32_SHIFT;
++    xStart = (128 << FX32_SHIFT) + StarterHorizontal(xStart - (128 << FX32_SHIFT));
+     fx32 yStart = (app->otherSelectionMatrix[app->cursorPosition][1] + 48) << FX32_SHIFT;
+ 
+     StartPreviewWindowMovement(&app->previewWindow, xStart, 128 << FX32_SHIFT, yStart, 96 << FX32_SHIFT, FX32_CONST(0.40f), FX32_CONST(1.0f), 6);
+@@ -1688,7 +1707,7 @@
+ 
+     PokemonSprite_SetAttribute(previewGraphics->sprite, MON_SPRITE_X_CENTER, previewGraphics->previewAnimation.x.frameCount >> FX32_SHIFT);
+     PokemonSprite_SetAttribute(previewGraphics->sprite, MON_SPRITE_Y_CENTER, previewGraphics->previewAnimation.y.frameCount >> FX32_SHIFT);
+-    PokemonSprite_SetAttribute(previewGraphics->sprite, MON_SPRITE_SCALE_X, scale);
++    PokemonSprite_SetAttribute(previewGraphics->sprite, MON_SPRITE_SCALE_X, StarterHorizontal(scale));
+     PokemonSprite_SetAttribute(previewGraphics->sprite, MON_SPRITE_SCALE_Y, scale);
+ 
+     if (hasFrameCountReachedMax == TRUE || previewGraphics->previewAnimation.frameCount < 0) {
+--- a/start_menu.c
++++ b/start_menu.c
+@@ -418,6 +418,13 @@
+     FieldSystem *fieldSystem = FieldTask_GetFieldSystem(fieldTask);
+     StartMenu *menu = FieldTask_GetEnv(fieldTask);
+ 
++    // Keep the same anchor from creation through the last frame of a fade.
++    if (menu->menu != NULL || menu->state == START_MENU_STATE_INIT
++        || menu->state == START_MENU_STATE_REINIT) {
++        extern void FullDexStartMenu(void);
++        FullDexStartMenu();
++    }
++
+     switch (menu->state) {
+     case START_MENU_STATE_INIT:
+         MapObjectMan_PauseAllMovement(fieldSystem->mapObjMan);
+--- a/battle__battle_main.c
++++ b/battle__battle_main.c
+@@ -246,7 +246,15 @@
+         Overlay_LoadByID(FS_OVERLAY_ID(battle_anim), OVERLAY_LOAD_ASYNC);
+         BattleMain_InitGraphics(appMan);
++        {
++            extern void FullDexBattleIntro(void);
++            FullDexBattleIntro();
++        }
+         *state = BATTLE_STATE_MAIN;
+         break;
+     case BATTLE_STATE_MAIN:
++        {
++            extern void FullDexArena(void);
++            FullDexArena();
++        }
+         if (BattleMain_ExecuteBattlerCommands(appMan) == TRUE) {
+             BattleMain_CopyBattleSysToDTOAndFree(appMan);
+@@ -932,5 +940,10 @@
+     }
+ 
+-    BattleMain_SetNetworkIconStrength();
++    // Replay data can retain LINK even when no live battle is running.
++    if ((battleSys->battleType & BATTLE_TYPE_LINK) && !(battleSys->battleStatusMask & BATTLE_STATUS_RECORDING)) {
++        BattleMain_SetNetworkIconStrength();
++    } else {
++        NetworkIcon_Destroy();
++    }
+ }
+ 
+--- a/battle_anim__battle_anim_system.c
++++ b/battle_anim__battle_anim_system.c
+@@ -3931,7 +3931,10 @@
+                 ManagedSprite_TickFrame(managedSprite);
+                 btlMonObjData->managedSprites[battler] = managedSprite;
+ 
+-                if (pokemonSprite == NULL) {
++                // The PSP draws the live opponent throughout a solo wild
++                // send-out. Keep temporary OBJ resources for the animation,
++                // but don't show a second copy with stale tiles or palettes.
++                if (BattleSystem_GetBattleType(battleSys) == BATTLE_TYPE_WILD_MON || pokemonSprite == NULL) {
+                     ManagedSprite_SetDrawFlag(managedSprite, 0);
+                 } else if (PokemonSprite_IsActive(pokemonSprite) == 0) {
+                     ManagedSprite_SetDrawFlag(managedSprite, 0);
+--- a/battle__battle_display.c
++++ b/battle__battle_display.c
+@@ -560,4 +560,6 @@
+     u8 face;
+     int backSpriteIdx;
++    int poseOffset;
++    int poseY;
+     int ballTypeIn;
+     int delay;
+@@ -1723,7 +1725,16 @@
+ }
+ 
++extern int FullDexPokemonAnimations(void);
++
++static BOOL BattleDisplay_PlayEntryAnimations(BattleSystem *battleSys)
++{
++    // The battle system also forces animations on for live link battles.
++    return FullDexPokemonAnimations() || BattleSystem_AreAnimationsOn(battleSys);
++}
++
+ static void Task_SetEncounter(SysTask *task, void *data)
+ {
+     MonEncounterData *monEncounterData = data;
++    const BOOL animate = BattleDisplay_PlayEntryAnimations(monEncounterData->battleSys);
+     BattleAnimSystem *battleAnimSys = BattleSystem_GetBattleAnimSystem(monEncounterData->battleSys);
+     s16 x, y;
+@@ -1768,12 +1779,18 @@
+ 
+             if (PokemonSprite_GetAttribute(monEncounterData->sprite, MON_SPRITE_X_CENTER) >= monEncounterData->targetPos) {
+-                PokemonSprite_InitAnim(monEncounterData->sprite, 1);
++                if (animate) {
++                    PokemonSprite_InitAnim(monEncounterData->sprite, 1);
++                }
+                 PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_SHADOW_SHOULD_FOLLOW_Y, FALSE);
+                 PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+                 PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_X_CENTER, monEncounterData->targetPos);
+-                PokemonSprite_LoadAnim(monEncounterData->battlerData->narc, BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->sprite, monEncounterData->species, monEncounterData->face, 0, monEncounterData->battler);
+-
+-                u8 cryDelay;
+-                PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++                if (animate) {
++                    PokemonSprite_LoadAnim(monEncounterData->battlerData->narc, BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->sprite, monEncounterData->species, monEncounterData->face, 0, monEncounterData->battler);
++                }
++
++                u8 cryDelay = 0;
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monEncounterData->battleSys, monEncounterData->battler),
+                     monEncounterData->cryMod,
+@@ -1820,15 +1837,19 @@
+             if (PokemonSprite_GetAttribute(monEncounterData->sprite, MON_SPRITE_X_CENTER) <= monEncounterData->targetPos) {
+                 PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_X_CENTER, monEncounterData->targetPos);
+-                PokemonSprite_LoadAnim(monEncounterData->battlerData->narc,
+-                    BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys),
+-                    monEncounterData->sprite,
+-                    monEncounterData->species,
+-                    monEncounterData->face,
+-                    0,
+-                    monEncounterData->battler);
+-
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++                if (animate) {
++                    PokemonSprite_LoadAnim(monEncounterData->battlerData->narc,
++                        BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys),
++                        monEncounterData->sprite,
++                        monEncounterData->species,
++                        monEncounterData->face,
++                        0,
++                        monEncounterData->battler);
++                }
++
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monEncounterData->battleSys, monEncounterData->battler),
+                     monEncounterData->cryMod,
+@@ -1850,6 +1871,6 @@
+         break;
+     case 3:
+-        if (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->battler) == TRUE
+-            && PokemonSprite_IsAnimActive(monEncounterData->sprite) == FALSE) {
++        if (!animate || (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->battler) == TRUE
++            && PokemonSprite_IsAnimActive(monEncounterData->sprite) == FALSE)) {
+             if (monEncounterData->isShiny) {
+                 MoveAnimation moveAnim;
+@@ -1887,4 +1908,5 @@
+ {
+     MonEncounterData *monEncounterData = data;
++    const BOOL animate = BattleDisplay_PlayEntryAnimations(monEncounterData->battleSys);
+     BattleAnimSystem *battleAnimSys = BattleSystem_GetBattleAnimSystem(monEncounterData->battleSys);
+     s16 x, y;
+@@ -1915,19 +1937,25 @@
+ 
+         if (PokemonSprite_GetAttribute(monEncounterData->sprite, MON_SPRITE_Y_CENTER) >= monEncounterData->targetPos) {
+-            PokemonSprite_InitAnim(monEncounterData->sprite, 1);
++            if (animate) {
++                PokemonSprite_InitAnim(monEncounterData->sprite, 1);
++            }
+             PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_SHADOW_SHOULD_FOLLOW_Y, FALSE);
+             PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+             PokemonSprite_SetAttribute(monEncounterData->sprite, MON_SPRITE_Y_CENTER, monEncounterData->targetPos);
+-            PokemonSprite_LoadAnim(monEncounterData->battlerData->narc,
+-                BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys),
+-                monEncounterData->sprite,
+-                monEncounterData->species,
+-                monEncounterData->face,
+-                0,
+-                monEncounterData->battler);
+-
+-            u8 cryDelay;
+-
+-            PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++            if (animate) {
++                PokemonSprite_LoadAnim(monEncounterData->battlerData->narc,
++                    BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys),
++                    monEncounterData->sprite,
++                    monEncounterData->species,
++                    monEncounterData->face,
++                    0,
++                    monEncounterData->battler);
++            }
++
++            u8 cryDelay = 0;
++
++            if (animate) {
++                PokemonSprite_LoadCryDelay(monEncounterData->battlerData->narc, &cryDelay, monEncounterData->species, monEncounterData->battlerType);
++            }
+             Species_PlayDelayedCry(BattleSystem_GetChatotCry(monEncounterData->battleSys, monEncounterData->battler),
+                 monEncounterData->cryMod,
+@@ -1947,6 +1975,6 @@
+         break;
+     case 3:
+-        if (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->battler) == TRUE
+-            && PokemonSprite_IsAnimActive(monEncounterData->sprite) == FALSE) {
++        if (!animate || (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monEncounterData->battleSys), monEncounterData->battler) == TRUE
++            && PokemonSprite_IsAnimActive(monEncounterData->sprite) == FALSE)) {
+             if (monEncounterData->isShiny) {
+                 MoveAnimation moveAnim;
+@@ -1984,4 +2012,5 @@
+ {
+     MonShowData *monShowData = data;
++    const BOOL animate = BattleDisplay_PlayEntryAnimations(monShowData->battleSys);
+ 
+     switch (monShowData->state) {
+@@ -2084,10 +2113,14 @@
+         if (PokemonSprite_GetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SCALE_X) == 0x100 && ov12_022363C4(monShowData->ballCapsuleSealEffect) == 0) {
+             if (monShowData->face == FACE_FRONT) {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
+                 PokemonSprite_SetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+ 
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2100,9 +2133,13 @@
+                     cryDelay);
+             } else {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
+-
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
++
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2116,11 +2153,13 @@
+             }
+ 
+-            PokemonSprite_LoadAnim(monShowData->battlerData->narc,
+-                BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
+-                monShowData->battlerData->monSprite,
+-                monShowData->species,
+-                monShowData->face,
+-                0,
+-                monShowData->battler);
++            if (animate) {
++                PokemonSprite_LoadAnim(monShowData->battlerData->narc,
++                    BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
++                    monShowData->battlerData->monSprite,
++                    monShowData->species,
++                    monShowData->face,
++                    0,
++                    monShowData->battler);
++            }
+             PokemonSprite_StartFade(monShowData->battlerData->monSprite, 16, 0, 0, sFadeColors[monShowData->capturedBall]);
+ 
+@@ -2131,10 +2170,14 @@
+ 
+             if (monShowData->face == FACE_FRONT) {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
+                 PokemonSprite_SetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+ 
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2147,9 +2190,13 @@
+                     cryDelay);
+             } else {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
+-
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
++
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2163,11 +2210,13 @@
+             }
+ 
+-            PokemonSprite_LoadAnim(monShowData->battlerData->narc,
+-                BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
+-                monShowData->battlerData->monSprite,
+-                monShowData->species,
+-                monShowData->face,
+-                0,
+-                monShowData->battler);
++            if (animate) {
++                PokemonSprite_LoadAnim(monShowData->battlerData->narc,
++                    BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
++                    monShowData->battlerData->monSprite,
++                    monShowData->species,
++                    monShowData->face,
++                    0,
++                    monShowData->battler);
++            }
+             PokemonSprite_StartFade(monShowData->battlerData->monSprite, 16, 0, 1, sFadeColors[monShowData->capturedBall]);
+ 
+@@ -2176,5 +2225,14 @@
+             PokemonSprite_AddAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SCALE_X, 0x20);
+             PokemonSprite_AddAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SCALE_Y, 0x20);
+-            PokemonSprite_CalcScaledYOffset(monShowData->battlerData->monSprite, monShowData->height);
++            if (monShowData->face == FACE_BACK) {
++                // Grow from the visible ball centre, reaching the normal
++                // sprite anchor at full scale.
++                PokemonSprite *mon = monShowData->battlerData->monSprite;
++                int scale = PokemonSprite_GetAttribute(mon, MON_SPRITE_SCALE_Y);
++                int dy = 134 - PokemonSprite_GetAttribute(mon, MON_SPRITE_Y_CENTER);
++                PokemonSprite_SetAttribute(mon, MON_SPRITE_Y_OFFSET, dy * (0x100 - scale) / 0x100);
++            } else {
++                PokemonSprite_CalcScaledYOffset(monShowData->battlerData->monSprite, monShowData->height);
++            }
+         }
+         break;
+@@ -2185,6 +2243,6 @@
+         break;
+     case 6:
+-        if (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monShowData->battleSys), monShowData->battler) == TRUE
+-            && PokemonSprite_IsAnimActive(monShowData->battlerData->monSprite) == FALSE) {
++        if (!animate || (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monShowData->battleSys), monShowData->battler) == TRUE
++            && PokemonSprite_IsAnimActive(monShowData->battlerData->monSprite) == FALSE)) {
+             ov12_0223783C(monShowData->battlerData->ballRotation);
+             monShowData->battlerData->ballRotation = NULL;
+@@ -2237,4 +2295,5 @@
+ {
+     MonShowData *monShowData = data;
++    const BOOL animate = BattleDisplay_PlayEntryAnimations(monShowData->battleSys);
+     BattleAnimSystem *battleAnimSys = BattleSystem_GetBattleAnimSystem(monShowData->battleSys);
+ 
+@@ -2331,10 +2390,14 @@
+         if (PokemonSprite_GetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SCALE_X) == 0x100 && ov12_022363C4(monShowData->ballCapsuleSealEffect) == 0) {
+             if (monShowData->face == FACE_FRONT) {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
+                 PokemonSprite_SetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+ 
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2347,9 +2410,13 @@
+                     cryDelay);
+             } else {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
+-
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
++
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2363,11 +2430,13 @@
+             }
+ 
+-            PokemonSprite_LoadAnim(monShowData->battlerData->narc,
+-                BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
+-                monShowData->battlerData->monSprite,
+-                monShowData->species,
+-                monShowData->face,
+-                0,
+-                monShowData->battler);
++            if (animate) {
++                PokemonSprite_LoadAnim(monShowData->battlerData->narc,
++                    BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
++                    monShowData->battlerData->monSprite,
++                    monShowData->species,
++                    monShowData->face,
++                    0,
++                    monShowData->battler);
++            }
+             PokemonSprite_StartFade(monShowData->battlerData->monSprite, 16, 0, 0, sFadeColors[monShowData->capturedBall]);
+             monShowData->state = 5;
+@@ -2377,10 +2446,14 @@
+ 
+             if (monShowData->face == FACE_FRONT) {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
+                 PokemonSprite_SetAttribute(monShowData->battlerData->monSprite, MON_SPRITE_SHADOW_IS_AFFINE, FALSE);
+ 
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2393,9 +2466,13 @@
+                     cryDelay);
+             } else {
+-                PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
+-
+-                u8 cryDelay;
+-
+-                PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                if (animate) {
++                    PokemonSprite_InitAnim(monShowData->battlerData->monSprite, 1);
++                }
++
++                u8 cryDelay = 0;
++
++                if (animate) {
++                    PokemonSprite_LoadCryDelay(monShowData->battlerData->narc, &cryDelay, monShowData->species, monShowData->battlerType);
++                }
+                 Species_PlayDelayedCry(BattleSystem_GetChatotCry(monShowData->battleSys, monShowData->battler),
+                     monShowData->cryMod,
+@@ -2409,11 +2486,13 @@
+             }
+ 
+-            PokemonSprite_LoadAnim(monShowData->battlerData->narc,
+-                BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
+-                monShowData->battlerData->monSprite,
+-                monShowData->species,
+-                monShowData->face,
+-                0,
+-                monShowData->battler);
++            if (animate) {
++                PokemonSprite_LoadAnim(monShowData->battlerData->narc,
++                    BattleSystem_GetPokemonAnimManager(monShowData->battleSys),
++                    monShowData->battlerData->monSprite,
++                    monShowData->species,
++                    monShowData->face,
++                    0,
++                    monShowData->battler);
++            }
+             PokemonSprite_StartFade(monShowData->battlerData->monSprite, 16, 0, 1, sFadeColors[monShowData->capturedBall]);
+             monShowData->state = 5;
+@@ -2430,6 +2509,6 @@
+         break;
+     case 6:
+-        if (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monShowData->battleSys), monShowData->battler) == TRUE
+-            && PokemonSprite_IsAnimActive(monShowData->battlerData->monSprite) == FALSE) {
++        if (!animate || (PokemonAnimManager_HasAnimCompleted(BattleSystem_GetPokemonAnimManager(monShowData->battleSys), monShowData->battler) == TRUE
++            && PokemonSprite_IsAnimActive(monShowData->battlerData->monSprite) == FALSE)) {
+             ov12_0223783C(monShowData->ballRotation);
+             ov12_02236428(monShowData->ballCapsuleSealEffect);
+@@ -2782,4 +2861,6 @@
+     }
+ }
++
++extern int FullDexTrainerExitDistance(void);
+ 
+ static void Task_ThrowTrainerBall(SysTask *task, void *data)
+@@ -2876,4 +2957,8 @@
+     case 0:
+         if (trainerThrowBallData->ballTypeIn == 0) {
++            // Opening send-out balls use OBJ priority 2, including the
++            // partner ball. Keep the departing trainer in front until
++            // deletion without moving the balls behind the terrain.
++            ManagedSprite_SetExplicitPriority(trainerThrowBallData->battlerData->managedSprite, 1);
+             trainerThrowBallData->state = 1;
+         } else {
+@@ -2941,5 +3026,5 @@
+                     ov12_02237E4C(battlerData->ballRotation, 12);
+                 }
+-            } else if (x >= (256 + 40)) {
++            } else if (x >= 256 + FullDexTrainerExitDistance()) {
+                 SpriteManager *spriteMan = BattleSystem_GetSpriteManager(trainerThrowBallData->battleSys);
+                 Sprite_DeleteAndFreeResources(trainerThrowBallData->battlerData->managedSprite);
+@@ -2955,15 +3040,48 @@
+             ManagedSprite_SetAnimationFrame(trainerThrowBallData->battlerData->managedSprite, 0);
+             ManagedSprite_SetAnim(trainerThrowBallData->battlerData->managedSprite, 1);
+-            ManagedSprite_SetAnimateFlag(trainerThrowBallData->battlerData->managedSprite, TRUE);
++            // Advance the throw before sampling the hand. Automatic animation
++            // ticks after drawing and uploads the next pose with the old ball.
++            ManagedSprite_SetAnimateFlag(trainerThrowBallData->battlerData->managedSprite, FALSE);
++            trainerThrowBallData->poseOffset = 0;
++            trainerThrowBallData->poseY = 0;
+             trainerThrowBallData->state = 2;
+         }
+         break;
+     case 2:
+-        ManagedSprite_OffsetPositionXY(trainerThrowBallData->battlerData->managedSprite, -5, 0);
+-        ManagedSprite_GetPositionXY(trainerThrowBallData->battlerData->managedSprite, &x, &y);
++        {
++            ManagedSprite *trainer = trainerThrowBallData->battlerData->managedSprite;
++            int offset = 0;
++            int lift = 0;
++
++            ManagedSprite_TickTwoFrames(trainer);
++            animFrame = ManagedSprite_GetAnimationFrame(trainer);
++
++            // The player leans forward in cells 2 and 3. Ease the slide during
++            // the windup, then absorb each shift at the pose boundary. Return
++            // to the original trajectory at release, before sampling the hand.
++            if (trainerThrowBallData->backSpriteIdx == TRAINER_CLASS_PLAYER_MALE
++                || trainerThrowBallData->backSpriteIdx == TRAINER_CLASS_PLAYER_FEMALE) {
++                if (animFrame == 1) {
++                    offset = trainerThrowBallData->poseOffset + 2;
++                    if (offset < 8) {
++                        offset = 8;
++                    } else if (offset > 22) {
++                        offset = 22;
++                    }
++                    lift = -3;
++                } else if (animFrame == 2) {
++                    offset = 7;
++                } else if (animFrame >= 5) {
++                    offset = -4;
++                    lift = -4;
++                }
++            }
++            ManagedSprite_OffsetPositionXY(trainer, -5 + offset - trainerThrowBallData->poseOffset, lift - trainerThrowBallData->poseY);
++            trainerThrowBallData->poseY = lift;
++            trainerThrowBallData->poseOffset = offset;
++            ManagedSprite_GetPositionXY(trainer, &x, &y);
++        }
+ 
+         if (trainerThrowBallData->battlerData->ballRotation) {
+-            animFrame = ManagedSprite_GetAnimationFrame(trainerThrowBallData->battlerData->managedSprite);
+-
+             if (v5[trainerThrowBallData->backSpriteIdx][animFrame][0] != 0x7FFF) {
+                 ov12_02237E0C(trainerThrowBallData->battlerData->ballRotation, 1);
+@@ -2986,5 +3104,5 @@
+         }
+ 
+-        if (x <= -40) {
++        if (x <= -FullDexTrainerExitDistance()) {
+             SpriteManager *spriteMan = BattleSystem_GetSpriteManager(trainerThrowBallData->battleSys);
+ 
+@@ -3061,5 +3179,5 @@
+             ManagedSprite_GetPositionXY(slideTrainerOutData->battlerData->managedSprite, &x, &y);
+ 
+-            if (x >= (256 + 40)) {
++            if (x >= 256 + FullDexTrainerExitDistance()) {
+                 slideTrainerOutData->state++;
+             }
+@@ -3068,5 +3186,5 @@
+             ManagedSprite_GetPositionXY(slideTrainerOutData->battlerData->managedSprite, &x, &y);
+ 
+-            if (x <= -40) {
++            if (x <= -FullDexTrainerExitDistance()) {
+                 slideTrainerOutData->state++;
+             }
+--- a/render_view.c
++++ b/render_view.c
+@@ -68,5 +68,8 @@
+         minX = tmp;
+     }
+ 
+-    return maxY > 0 && minY < viewRect->sizeView.y && maxX > 0 && minX < viewRect->sizeView.x;
++    // Keep cells in the battle side panels alive without moving the DS origin.
++    extern int FullDexVisibleMargin(void);
++    fx32 margin = viewRect->posTopLeft.y == 0 ? FullDexVisibleMargin() * FX32_ONE : 0;
++    return maxY > 0 && minY < viewRect->sizeView.y && maxX > -margin && minX < viewRect->sizeView.x + margin;
+ }
+--- a/battle_anim__ov12_02235E94.c
++++ b/battle_anim__ov12_02235E94.c
+@@ -1594,7 +1594,21 @@
+ {
+     switch (param0->unk_08) {
+     case 0:
+-        XYTransformContext_InitParabolic(&param0->unk_48[0], &param0->unk_48[1], param0->unk_B8.unk_00, param0->unk_B8.unk_04, param0->unk_B8.unk_02, param0->unk_B8.unk_06, param0->unk_B8.unk_08, param0->unk_B8.unk_10 * FX32_ONE);
++        // Spread the four stationary ticks over the flight. Leave the
++        // original spin, palette and release timers on their own clock.
++        {
++            int duration = param0->unk_B8.unk_08;
++            int targetY = param0->unk_B8.unk_06;
++
++            if (param0->unk_90.type >= 6 && param0->unk_90.type <= 8) {
++                duration += 4;
++                // Leave room for the open ball above the dialogue at row 144.
++                if (targetY > 134) {
++                    targetY = 134;
++                }
++            }
++            XYTransformContext_InitParabolic(&param0->unk_48[0], &param0->unk_48[1], param0->unk_B8.unk_00, param0->unk_B8.unk_04, param0->unk_B8.unk_02, targetY, duration, param0->unk_B8.unk_10 * FX32_ONE);
++        }
+ 
+         param0->unk_B8.unk_0C = 0;
+         param0->unk_08++;
+@@ -1629,12 +1643,6 @@
+         }
+ 
+         param0->unk_B8.unk_0C++;
+-
+-        if ((param0->unk_90.type >= 6) && (param0->unk_90.type <= 8)) {
+-            if ((param0->unk_B8.unk_0C > (param0->unk_B8.unk_08 / 2)) && (param0->unk_B8.unk_0C < ((param0->unk_B8.unk_08 / 2) + 5))) {
+-                break;
+-            }
+-        }
+ 
+         if (XYTransformContext_UpdateAndApplyParabolic(&param0->unk_48[0], &param0->unk_48[1], param0->unk_30) == 0) {
+             ov12_02237E24(param0, 0);
+@@ -1650,6 +1658,12 @@
+             PaletteFadeContext_Free(param0->unk_D4);
+             param0->unk_28 = 1;
+ 
++            // The next draw creates the Pokemon at zero scale. Retain the
++            // white ball for that draw to avoid a hole before the first step.
++            if (param0->unk_90.type >= 6 && param0->unk_90.type <= 8) {
++                param0->unk_08 = 0xFF;
++                return 1;
++            }
+             return 0;
+         } else {
+             if (param0->unk_90.type >= 15) {
+@@ -1664,6 +1678,8 @@
+             param0->unk_08++;
+         }
+         break;
++    case 0xFF:
++        return 0;
+     case 3:
+         ManagedSprite_SetAnim(param0->unk_30, 1);
+         ov12_02237E30(param0, 1);
+--- a/overlay005__encounter_effect.c
++++ b/overlay005__encounter_effect.c
+@@ -470,6 +470,11 @@
+ 
+         s32 currentX = screenSliceEfx->interpolationTask.currentValue >> FX32_SHIFT;
+ 
++        // The PSP displays a complete frame, so pass the original HBlank
++        // strip height and signed displacement to the final compositor.
++        extern void FullDexSlice(int height, int offset);
++        FullDexSlice(screenSliceEfx->pixelsPerSlice, currentX);
++
+         if (currentX >= 0) {
+             G2_SetWnd0Position(0, 0, 255 - currentX, 192);
+             G2_SetWnd1Position(0, 0, 1 + currentX, 192);
+@@ -491,6 +496,8 @@
+     G2_SetWnd0Position(0, 0, 0, 0);
+     GX_SetVisibleWnd(GX_WNDMASK_W0);
+ 
++    extern void FullDexSlice(int height, int offset);
++    FullDexSlice(0, 0);
+     *(screenSliceEfx->done) = TRUE;
+ 
+     HBlankTask_Delete(screenSliceEfx->hBlankTask);
+@@ -594,6 +601,8 @@
+         s32 currentY = screenSplitEfx->yInterpolationTask.currentValue >> FX32_SHIFT;
+         G2_SetWnd0Position(0, 0, 255 - currentX, 96 - currentY);
+         G2_SetWnd1Position(currentX, 96 + currentY, 255, 192);
++        // The split windows never overlap. The GE can show both halves at once.
++        GX_SetVisibleWnd(GX_WNDMASK_W0 | GX_WNDMASK_W1);
+         break;
+     case SCREENSPLIT_STATE_FINISH:
+         ScreenSplitEffect_Finish(param);
+--- a/screen_fade_funcs.c
++++ b/screen_fade_funcs.c
+@@ -1659,6 +1659,10 @@
+ 
+ static void sub_020105F4(UnkStruct_02010588 *param0)
+ {
++    extern void FullDexWindowRows(int engine, int window, const short *left, const short *right);
++    for (int i = 0; i < param0->unk_04; i++) {
++        FullDexWindowRows(param0->screen != DS_SCREEN_MAIN, param0->unk_00[i].unk_600, NULL, NULL);
++    }
+     Heap_Free(param0->unk_00);
+     param0->unk_00 = NULL;
+ }
+@@ -1678,6 +1682,9 @@
+     for (v2 = 0; v2 < v0->unk_04; v2++) {
+         v1 = sub_02010604(v0, v2);
+         memcpy(v1->unk_00, v1->unk_300, sizeof(short) * 2 * 192);
++        // Publish the same window edges the DS HBlank callback reads.
++        extern void FullDexWindowRows(int engine, int window, const short *left, const short *right);
++        FullDexWindowRows(v0->screen != DS_SCREEN_MAIN, v1->unk_600, v1->unk_00[0], v1->unk_00[1]);
+     }
+ 
+     SysTask_Done(param0);
+@@ -2974,6 +2981,8 @@
+             sub_02012138(param0);
+             sub_0201076C(&param0->unk_00);
+         } else {
++            extern void FullDexBands(int engine, const u8 *rows, int inside);
++            FullDexBands(param0->unk_00.screen != DS_SCREEN_MAIN, NULL, 0);
+             sub_0201079C(param0->unk_330, &param0->unk_00, param0->heapID);
+             return 1;
+         }
+@@ -2999,6 +3008,11 @@
+         v2 = &param0->unk_30C[v0];
+         sub_02012174(v2, v1, param0->unk_318, param0->unk_314);
+     }
++
++    // Reuse all bands generated by Platinum, including water encounters.
++    // Inward and outward wipes use opposite inside/outside plane masks.
++    extern void FullDexBands(int engine, const u8 *rows, int inside);
++    FullDexBands(param0->unk_00.screen != DS_SCREEN_MAIN, v1->unk_00, param0->unk_324);
+ }
+ 
+ static void sub_02012174(const UnkStruct_0200F898 *param0, UnkStruct_02012174 *param1, int param2, int param3)
+--- a/battle__battle_script.c
++++ b/battle__battle_script.c
+@@ -9726,6 +9726,12 @@
+         expBattler = 2;
+     }
+ 
++    if (data->seqNum >= SEQ_GET_EXP_LEVEL_UP_SUMMARY_LOAD_ICON
++        && data->seqNum < SEQ_GET_EXP_LEVEL_UP_CLEAR) {
++        extern void FullDexLevelPanel(void);
++        FullDexLevelPanel();
++    }
++
+     switch (data->seqNum) {
+     case SEQ_GET_EXP_START:
+         item = Pokemon_GetValue(mon, MON_DATA_HELD_ITEM, NULL);
+@@ -9896,8 +9902,8 @@
+             BattleScript_LoadPartyLevelUpIcon(data->battleSys, data, mon);
+         }
+ 
+-        data->seqNum = SEQ_GET_EXP_LEVEL_UP_SUMMARY_INIT;
+-        break;
++        // Switch the gauge and BG priorities in the same frame as the icon.
++        // fall through
+ 
+     case SEQ_GET_EXP_LEVEL_UP_SUMMARY_INIT:
+         BgConfig *bgl = BattleSystem_GetBgConfig(data->battleSys);
+@@ -9916,8 +9922,8 @@
+         Window_FillTilemap(window, 0xFF);
+         Window_DrawStandardFrame(window, 0, 1, 8);
+ 
+-        data->seqNum = SEQ_GET_EXP_LEVEL_UP_SUMMARY_PRINT_DIFF;
+-        break;
++        // Populate the frame before presenting it.
++        // fall through
+ 
+     case SEQ_GET_EXP_LEVEL_UP_SUMMARY_PRINT_DIFF: {
+         int statTags[STAT_MAX] = { 8, 1, 2, 4, 5, 3 };
+@@ -10377,3 +10383,10 @@
++    // This full-page entry temporarily replaces both battle panels.
++    if ((data->seqNum == SEQ_CATCH_MON_SET_POKEDEX_DATA && PaletteData_GetSelectedBuffersMask(paletteData) == 0)
++        || data->seqNum == SEQ_CATCH_MON_START_FADE_TO_BLACK_FOR_ASK_NICKNAME
++        || data->seqNum == SEQ_CATCH_MON_MOVE_FOR_ASK_NICKNAME) {
++        extern void FullDexRegistration(void);
++        FullDexRegistration();
++    }
+     switch (data->seqNum) {
+     case SEQ_CATCH_MON_START:
+         if (data->flag == 0) {
+--- a/comm_manager.c
++++ b/comm_manager.c
+@@ -0,0 +1 @@
++extern int PSPNativeUndergroundHostFrames(void);
+@@ -766 +767 @@
+-            CommManager_SetTask(CommTask_WaitUndergroundServer, 40 / 2 + rand);
++            CommManager_SetTask(CommTask_WaitUndergroundServer, PSPNativeUndergroundHostFrames() + rand);
+@@ -955 +956 @@
+-        CommManager_SetTask(CommTask_WaitUndergroundServer, 40 / 2 + rand);
++        CommManager_SetTask(CommTask_WaitUndergroundServer, PSPNativeUndergroundHostFrames() + rand);
+--- a/overlay005__encounter_effect_core.c
++++ b/overlay005__encounter_effect_core.c
+@@ -2928,4 +2928,6 @@
+     String *trainerName;
+ 
++    extern void FullDexGymState(int state);
++    FullDexGymState(encEffect->state);
+     switch (encEffect->state) {
+     case 0:
+@@ -3246,4 +3248,8 @@
+     int v8;
+ 
++    extern void FullDexEliteState(int state);
++    extern int FullDexEliteShift(void);
++    FullDexEliteState(encEffect->state);
++    const int shift = FullDexEliteShift();
+     switch (encEffect->state) {
+     case 0:
+@@ -3346,5 +3352,5 @@
+ 
+     case 5:
+-        QuadraticInterpolationTaskFX32_Init(&v0->unk_00, -128 * FX32_ONE, 56 * FX32_ONE, 80 * FX32_ONE, 6);
++        QuadraticInterpolationTaskFX32_Init(&v0->unk_00, -128 * FX32_ONE, (56 - shift) * FX32_ONE, 80 * FX32_ONE, 6);
+         v3 = VecFx32_FromXYZ(
+             v0->unk_00.currentValue, 92 * FX32_ONE, 0);
+@@ -3356,5 +3362,5 @@
+         Sprite_SetDrawFlag(v0->unk_2CC[2], TRUE);
+ 
+-        QuadraticInterpolationTaskFX32_Init(&v0->unk_30, 384 * FX32_ONE, 200 * FX32_ONE, -80 * FX32_ONE, 6);
++        QuadraticInterpolationTaskFX32_Init(&v0->unk_30, 384 * FX32_ONE, (200 + shift) * FX32_ONE, -80 * FX32_ONE, 6);
+         v3 = VecFx32_FromXYZ(
+             v0->unk_30.currentValue, 92 * FX32_ONE, 0);
+--- a/unk_02095CD4.c
++++ b/unk_02095CD4.c
+@@ -65,4 +65,5 @@
+     FieldSystem *fieldSystem = (FieldSystem *)param3;
+     UnkStruct_02095E80 *v1 = fieldSystem->unk_88;
++    if (!v1 || (unsigned)param0 >= 2) return;
+ 
+     if (param0 != CommSys_CurNetId()) {
+@@ -87,4 +88,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+     u8 *v1 = (u8 *)param2;
+ 
+@@ -97,4 +99,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+     u8 *v1 = (u8 *)param2;
+ 
+@@ -115,4 +118,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+     v0->unk_54 = 2;
+ }
+@@ -126,4 +130,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+     u8 *v1 = (u8 *)param2;
+ 
+@@ -154,4 +159,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+ 
+     if (CommSys_CurNetId() != param0) {
+@@ -164,4 +170,5 @@
+ {
+     UnkStruct_02095E80 *v0 = ((FieldSystem *)param3)->unk_88;
++    if (!v0 || (unsigned)param0 >= 2) return;
+ 
+     if (CommSys_CurNetId() != param0) {
+@@ -199,5 +206,11 @@
+ static u8 *sub_02095E80(int param0, void *param1, int param2)
+ {
+-    UnkStruct_02095E80 *v0 = ((FieldSystem *)param1)->unk_88;
+-    return (u8 *)v0->unk_234C[param0];
+-}
++    // A multi-packet message can outlive the selection overlay.
++    // Keep the two receive buffers valid throughout the cutscene.
++    static u32 buffers[2][1424 / sizeof(u32)];
++    (void)param1;
++    if ((unsigned)param0 >= 2 || (unsigned)param2 > sizeof(buffers[0])) {
++        return NULL;
++    }
++    return (u8 *)buffers[param0];
++}
+--- a/overlay088__ov88_0223B140.c
++++ b/overlay088__ov88_0223B140.c
+@@ -864,4 +864,7 @@
+     int v2;
+ 
++    // Stop late menu commands before freeing their destination.
++    sub_02095E60(v0->fieldSystem, NULL);
++    SetVBlankCallback(NULL, NULL);
+     v1->unk_28 = v0->unk_5C;
+ 
+--- a/cutscenes__trade_sequence__main.c
++++ b/cutscenes__trade_sequence__main.c
+@@ -42,4 +42,7 @@
+ 
+ static BOOL DoesMonSpeciesFlipsSprite(BoxPokemon *boxMon);
++extern void FullDexPair(void);
++extern void PSPTradeTrace(int phase);
++static int lastTradePhase;
+ static void TradeSequence_VBlankCallback(SysTask *unused, void *param);
+ static void PaletteShimmerEffect_VBlankTask(SysTask *task, void *param);
+@@ -75,4 +78,6 @@
+         Heap_Create(HEAP_ID_APPLICATION, HEAP_ID_TRADE_SEQUENCE, 98304);
+         Heap_Create(HEAP_ID_APPLICATION, HEAP_ID_TRADE_SEQUENCE_PHASE, 98304);
++        lastTradePhase = -1;
++        PSPTradeTrace(-1);
+         DeferredFree_Init();
+         Sound_SetSceneAndPlayBGM(SOUND_SCENE_3, SEQ_KOUKAN_sseq, 1);
+@@ -163,4 +168,5 @@
+ 
+     OS_RestoreInterrupts(intrMode);
++    PSPTradeTrace(8);
+ 
+     return 1;
+@@ -171,4 +177,9 @@
+     TradeSequenceData *sequenceData = ApplicationManager_Data(appMan);
+ 
++    FullDexPair();
++    if (lastTradePhase != sequenceData->currentPhase) {
++        lastTradePhase = sequenceData->currentPhase;
++        PSPTradeTrace(lastTradePhase);
++    }
+     if (sequenceData->currentPhase < NELEMS(sTradePhaseTable)) {
+         if (sTradePhaseTable[sequenceData->currentPhase].tradeTypeFlags & sequenceData->animationTemplate->tradeType) {
+--- a/unk_0203D1B8.c
++++ b/unk_0203D1B8.c
+@@ -1019,5 +1019,8 @@
+         }
+ 
+-        FieldTask_RunApplication(taskMan, &appTemplate2, &taskEnv->unk_48);
++        extern int PSPTradeSkipAnimation(void);
++        if (!PSPTradeSkipAnimation()) {
++            FieldTask_RunApplication(taskMan, &appTemplate2, &taskEnv->unk_48);
++        }
+         taskEnv->unk_00 = 5;
+         break;
+--- a/billboard_vram_transfer.c
++++ b/billboard_vram_transfer.c
+@@ -105,3 +105,6 @@
+     void *buffer = GetBillboardTextureVRAMBuffer(transfer, texPlttIndexes);
+-    VramTransfer_Request(NNS_GFD_DST_3D_TEX_VRAM, NNS_GfdGetTexKeyAddr(transfer->texKey), buffer, NNS_GfdGetTexKeySize(transfer->texKey));
++    // The PSP samples billboard textures during submission, before the next VBlank.
++    GX_BeginLoadTex();
++    GX_LoadTex(buffer, NNS_GfdGetTexKeyAddr(transfer->texKey), NNS_GfdGetTexKeySize(transfer->texKey));
++    GX_EndLoadTex();
+     transfer->textureIdx = texPlttIndexes->textureIdx;
+@@ -112,3 +115,5 @@
+     void *buffer = GetBillboardPlttVRAMBuffer(transfer, texPlttIndexes);
+-    VramTransfer_Request(NNS_GFD_DST_3D_TEX_PLTT, NNS_GfdGetPlttKeyAddr(transfer->plttKey), buffer, NNS_GfdGetPlttKeySize(transfer->plttKey));
++    GX_BeginLoadTexPltt();
++    GX_LoadTexPltt(buffer, NNS_GfdGetPlttKeyAddr(transfer->plttKey), NNS_GfdGetPlttKeySize(transfer->plttKey));
++    GX_EndLoadTexPltt();
+     transfer->plttIdx = texPlttIndexes->plttIdx;
+--- a/evolution.c
++++ b/evolution.c
+@@ -411,2 +411,4 @@
+             if (--evolutionData->delay == 0) {
++                extern void FullDexEvolutionGlow(void);
++                FullDexEvolutionGlow();
+                 sub_0207C8C4(evolutionData->unk_30, 12);
+@@ -420,2 +422,6 @@
+     case EVOLUTION_STATE_PLAY_EVOLVED_POKEMON_ANIMATION_AND_CRY:
++        {
++            extern void FullDexEvolutionGlow(void);
++            FullDexEvolutionGlow();
++        }
+         if (PaletteData_GetSelectedBuffersMask(evolutionData->paletteData) == 0 && sub_0207C8E0(evolutionData->unk_30) == FALSE) {
+--- a/particle_system.c
++++ b/particle_system.c
+@@ -430,3 +430,6 @@
+     const MtxFx43 *viewMatrix = NNS_G3dGlbGetCameraMtx();
++    extern void FullDexParticlePass(int active);
++    FullDexParticlePass(1);
+     SPLManager_Draw(particleSystem->manager, viewMatrix);
++    FullDexParticlePass(0);
+
+--- a/overlay005__ov5_021EF4BC.c
++++ b/overlay005__ov5_021EF4BC.c
+@@ -142,3 +142,5 @@
+     v1 = 3 * param1;
+     v1 = v1 / param2;
++    extern void FullDexPoisonOffset(int pixels);
++    FullDexPoisonOffset(v1);
+
+--- a/applications__pokedex__ov21_021DC9BC.c
++++ b/applications__pokedex__ov21_021DC9BC.c
+@@ -429,5 +429,8 @@
+     case 0:
+         ov21_021DDB8C(mapDisplay);
++        // Stop the highlight pulse before switching the label to XLU.
++        // The exit fade supplies its own coefficients on the next tick.
++        G2_BlendNone();
+
+         if (v2->unk_0C == 0) {
+             ov21_021DD490(mapDisplay, v2, v0, 0);
+--- a/overlay008__gym_features.c
++++ b/overlay008__gym_features.c
+@@ -3785,7 +3785,5 @@
+     fieldSystem->unk_04->dynamicMapFeaturesData = gymSystem;
+ 
+-    #ifdef SDK_BUILD_ARM
+     HearthomeGym_InitFog(gymSystem);
+-    #endif
+     FieldEffectManager_InitRenderer(fieldSystem->fieldEffMan, 32);
+     MapObjectMan_SetEndMovement(fieldSystem->mapObjMan, FALSE);
+@@ -3863,6 +3861,9 @@
+ }
+ 
++extern void FullDexGymFog(unsigned density);
++
+ void HearthomeGym_DynamicMapFeaturesFree(FieldSystem *fieldSystem)
+ {
++    FullDexGymFog(0);
+     HearthomeGymSystem *gymSystem = fieldSystem->unk_04->dynamicMapFeaturesData;
+ 
+@@ -3899,7 +3900,5 @@
+     memset(fog->fogDensity, fogDensity, sizeof(fog->fogDensity));
+ 
+-    FogManager_ApplyParameters(fogMan, FOG_PARAMETER_ALL, TRUE, GX_FOGBLEND_COLOR_ALPHA, fog->fogSlope, 0);
+-    FogManager_ApplyColor(fogMan, FOG_PARAMETER_ALL, GX_RGB(fog->fogR, fog->fogG, fog->fogB), fog->fogAlpha);
+-    FogManager_ApplyDensityTable(fogMan, fog->fogDensity);
++    FullDexGymFog(fogDensity);
+ }
+ 
+--- a/overlay006__hm_cut_in.c
++++ b/overlay006__hm_cut_in.c
+@@ -1123,4 +1123,5 @@
+     cutIn->playerSprite = CutIn_InitPlayerSprite(cutIn, &playerSpritePosition);
+     cutIn->pokemonSprite = CutIn_InitPokemonSprite(cutIn, &pokemonSpritePosition);
++    Sprite_SetDrawFlag(cutIn->pokemonSprite, FALSE);
+ 
+     CreateWindParticleAnims(cutIn, 1);
+@@ -1214,4 +1215,5 @@
+     VecFx32 position;
+ 
++    Sprite_SetDrawFlag(cutIn->pokemonSprite, TRUE);
+     pokemonSpritePosition = Sprite_GetPosition(cutIn->pokemonSprite);
+     position = *pokemonSpritePosition;
+@@ -1242,4 +1244,5 @@
+     }
+ 
++    Sprite_SetDrawFlag(cutIn->pokemonSprite, TRUE);
+     pokemonSpritePosition = Sprite_GetPosition(cutIn->pokemonSprite);
+     position = *pokemonSpritePosition;
+@@ -1281,4 +1284,5 @@
+ 
+     if (v1.x <= (FX32_ONE * -40)) {
++        Sprite_SetDrawFlag(cutIn->pokemonSprite, FALSE);
+         cutIn->windowDelta = 0x1000;
+         cutIn->state++;
+@@ -1386,4 +1390,5 @@
+     cutIn->playerSprite = CutIn_InitPlayerSprite(cutIn, &playerSpritePosition);
+     cutIn->pokemonSprite = CutIn_InitPokemonSprite(cutIn, &pokemonSpritePosition);
++    Sprite_SetDrawFlag(cutIn->pokemonSprite, FALSE);
+ 
+     CreateWindParticleAnims(cutIn, 1);
+@@ -1841,5 +1846,8 @@
+ {
+     if (cutIn->spriteList != NULL) {
++        extern void FullDexHMRendering(int active);
++        FullDexHMRendering(1);
+         SpriteList_Update(cutIn->spriteList);
++        FullDexHMRendering(0);
+     }
+ }
+@@ -2287,4 +2295,9 @@
+ 
+     OverworldAnimManager_SetPosition(animMan, &newPos);
++    // Preserve the 512-pixel animation phase. The visibility check runs
++    // before OAM wraps, so give the left margin signed coordinates.
++    if (newPos.x >= FX32_ONE * 384) {
++        newPos.x -= FX32_ONE * 512;
++    }
+     Sprite_SetPosition(env->sprite, &newPos);
+ 
+--- a/script_manager.c
++++ b/script_manager.c
+@@ -219,4 +219,12 @@
+ {
+     ctx->fieldSystem = fieldSystem;
++    // Both attendants share this script bank across Pokemon Centers.
++    // Use its empty End script before locking movement or saving.
++    extern int PSPNativeWirelessAllowed(void);
++    if ((scriptID == SCRIPT_ID(POKEMON_CENTER_2F_COMMON, 1)
++            || scriptID == SCRIPT_ID(POKEMON_CENTER_2F_COMMON, 3))
++        && !PSPNativeWirelessAllowed()) {
++        scriptID = SCRIPT_ID(POKEMON_CENTER_2F_COMMON, 4);
++    }
+     u16 offsetID = ScriptContext_LoadAndOffsetID(fieldSystem, ctx, scriptID);
+ 
+--- a/scrcmd.c
++++ b/scrcmd.c
+@@ -1790,4 +1790,12 @@
+     }
+ 
++    extern int PSPNativeWirelessAllowed(void);
++    u16 script = *(u16 *)FieldSystem_GetScriptMemberPtr(fieldSystem, SCRIPT_MANAGER_SCRIPT_ID);
++    if (result == MENU_YES
++        && (script == SCRIPT_ID(POKEMON_CENTER_2F_COMMON, 3)
++            || fieldSystem->location->mapHeaderID == MAP_HEADER_UNION_ROOM)
++        && !PSPNativeWirelessAllowed()) {
++        result = MENU_NO;
++    }
+     if (result == MENU_YES) {
+         *destVar = MENU_YES;
+@@ -1925,4 +1933,9 @@
+     }
+ 
++    // The Union Room uses 0..5 for activities and 8 for disconnect.
++    extern int PSPNativeWirelessAllowed(void);
++    if (*selectedOptionPtr <= 5 && !PSPNativeWirelessAllowed()) {
++        *selectedOptionPtr = 8;
++    }
+     return TRUE;
+ }
+@@ -3828,4 +3841,9 @@
+     u16 destVarID = ScriptContext_ReadHalfWord(ctx);
+ 
++    extern int PSPNativeWirelessAllowed(void);
++    if (!PSPNativeWirelessAllowed()) {
++        *FieldSystem_GetVarPointer(fieldSystem, destVarID) = COMM_CLUB_RET_CANCEL;
++        return TRUE;
++    }
+     CommClub_StartBattleClient(fieldSystem, commType, v2, v3);
+     ctx->data[0] = destVarID;
+@@ -3858,4 +3876,9 @@
+     u16 destVarID = ScriptContext_ReadHalfWord(ctx);
+ 
++    extern int PSPNativeWirelessAllowed(void);
++    if (!PSPNativeWirelessAllowed()) {
++        *FieldSystem_GetVarPointer(fieldSystem, destVarID) = COMM_CLUB_RET_CANCEL;
++        return TRUE;
++    }
+     CommClub_StartBattleServer(fieldSystem, commType, v2, v3);
+     ctx->data[0] = destVarID;
+@@ -4201,5 +4224,6 @@
+     int v0;
+ 
+-    if (CommSys_ConnectedCount() < 2) {
++    extern int PSPNativeLinkLost(void);
++    if ((ctx->data[0] == 94 && PSPNativeLinkLost()) || CommSys_ConnectedCount() < 2) {
+         v0 = TRUE;
+     } else {
+@@ -4556,5 +4580,10 @@
+ static BOOL ScrCmd_2BB(ScriptContext *ctx)
+ {
+-    FieldCommManager_EndBattleSync();
++    extern int PSPNativeLinkLost(void);
++    if (PSPNativeLinkLost()) {
++        FieldCommManager_EndBattleNoSync();
++    } else {
++        FieldCommManager_EndBattleSync();
++    }
+     ScriptContext_Pause(ctx, ScriptContext_WaitForCommManIsDeleted);
+     return TRUE;
+--- a/field_map_change.c
++++ b/field_map_change.c
+@@ -1140,4 +1140,11 @@
+     MapChangeUndergroundContext *ctx = FieldTask_GetEnv(task);
+ 
++    extern int PSPNativeWirelessAllowed(void);
++    if ((ctx->state == ENTER_UNDERGROUND_INIT || ctx->state == ENTER_UNDERGROUND_SAVE
++            || ctx->state == ENTER_UNDERGROUND_FADE_OUT_BGM)
++        && !PSPNativeWirelessAllowed()) {
++        ctx->state = ENTER_UNDERGROUND_CANCEL;
++    }
++
+     switch (ctx->state) {
+     case ENTER_UNDERGROUND_INIT:
+--- a/applications__poketch__link_searcher__main.c
++++ b/applications__poketch__link_searcher__main.c
+@@ -192,4 +192,8 @@
+             FieldSystem *fieldSystem = PoketchSystem_GetFieldSystem(appData->poketchSys);
+ 
++            extern int PSPNativeWirelessAllowed(void);
++            if (!PSPNativeWirelessAllowed()) {
++                return FALSE;
++            }
+             PoketchLinkSearcherGraphics_StartTask(appData->graphics, LINK_SEARCHER_GRAPHICS_SEARCHING);
+ 
+@@ -214,4 +218,15 @@
+     }
+ 
++    extern int PSPNativeLinkLost(void);
++    if (PSPNativeLinkLost()) {
++        if (appData->commState == COMM_STATE_SEARCHING || appData->commState == COMM_STATE_CONNECTED) {
++            CommManager_EndPoketchLinkSearch();
++            appData->commState = COMM_STATE_CLOSE;
++            appData->killCommSys = FALSE;
++        }
++        PoketchLinkSearcherGraphics_StartTask(appData->graphics, LINK_SEARCHER_GRAPHICS_INTRO);
++        ChangeState(appData, STATE_INTRO_SCREEN);
++        return FALSE;
++    }
+     switch (appData->subState) {
+     case 0:
+--- a/main_menu__mystery_gift_app.c
++++ b/main_menu__mystery_gift_app.c
+@@ -1,2 +1,3 @@
++extern int PSPNativeLinkLost(void);
+ #include "main_menu/mystery_gift_app.h"
+ 
+@@ -406,4 +407,8 @@
+ {
+     MysteryGiftAppData *appData = ApplicationManager_Data(appMan);
++    extern int PSPNativeWirelessAllowed(void);
++    if (appData->receptionMethod == RECEIVE_FROM_FRIEND && !PSPNativeWirelessAllowed()) {
++        return ReturnToReceptionMethodChoiceAfterRefusingWireless(appMan);
++    }
+ 
+     if (appData->receptionMethod != RECEIVE_FROM_GBA_CARTRIDGE) {
+@@ -698,4 +703,8 @@
+ {
+     MysteryGiftAppData *appData = ApplicationManager_Data(appMan);
++    extern int PSPNativeWirelessAllowed(void);
++    if (!PSPNativeWirelessAllowed()) {
++        return ReturnToReceptionMethodChoiceAfterRefusingWireless(appMan);
++    }
+ 
+     ShowMessageBox(appMan, &appData->messageBox, MysteryGiftMenu_Text_SearchingForGift);
+@@ -2164,5 +2173,5 @@
+         }
+ 
+-        if (JOY_NEW(PAD_BUTTON_B) || --appData->wirelessCommsTimeout == 0) {
++        if (PSPNativeLinkLost() || JOY_NEW(PAD_BUTTON_B) || --appData->wirelessCommsTimeout == 0) {
+             ToggleWaitDial(appData, FALSE);
+             ov97_0222D2DC();
+@@ -2196,5 +2205,5 @@
+         }
+ 
+-        if (JOY_NEW(PAD_BUTTON_B) || --appData->wirelessCommsTimeout == 0) {
++        if (PSPNativeLinkLost() || JOY_NEW(PAD_BUTTON_B) || --appData->wirelessCommsTimeout == 0) {
+             ov97_0222D2DC();
+             NetworkIcon_Destroy();
+@@ -2598,5 +2607,5 @@
+     }
+ 
+-    if (JOY_NEW(PAD_BUTTON_B)) {
++    if (PSPNativeLinkLost() || JOY_NEW(PAD_BUTTON_B)) {
+         switch (sWirelessDistribState) {
+         case WIRELESS_DISTRIBUTION_STATE_40:
+--- a/main_menu__wonder_cards_app.c
++++ b/main_menu__wonder_cards_app.c
+@@ -1378,5 +1378,6 @@
+     enum WonderCardShareAction nextAction = WC_SHARE_ACTION_NONE;
+ 
+-    if (JOY_NEW(PAD_BUTTON_B)) {
++    extern int PSPNativeLinkLost(void);
++    if (PSPNativeLinkLost() || JOY_NEW(PAD_BUTTON_B)) {
+         nextAction = WC_SHARE_ACTION_EXIT;
+     } else if (JOY_NEW(PAD_BUTTON_A) && playerCount && appData->shareScreenSelectedBtn == WC_SHARE_BTN_SEND) {
+@@ -1536,4 +1537,11 @@
+         break;
+     case WC_APP_STATE_START_TRANSITION_TO_WC_SHARE_SCREEN:
++        {
++            extern int PSPNativeWirelessAllowed(void);
++            if (!PSPNativeWirelessAllowed()) {
++                *state = ReturnToWcActionsMenu(appMan);
++                break;
++            }
++        }
+         DoScreenTransitionToState(appData, FADE_TYPE_BRIGHTNESS_OUT, WC_APP_STATE_SHOW_WC_SHARE_SCREEN, state);
+         break;
+--- a/field_system.c
++++ b/field_system.c
+@@ -24,4 +24,5 @@
+ #include "communication_system.h"
+ #include "field_map_change.h"
++#include "script_manager.h"
+ #include "field_overworld_state.h"
+ #include "field_system.h"
+@@ -256,4 +257,21 @@
+     }
+ 
++    // Only enter a normal field exit when no script, menu or child
++    // application owns the field task. Never overwrite a live task.
++    extern int PSPNativeRoomLost(void);
++    extern void PSPNativeRoomLeaving(void);
++    if (processInput && (loadType == MAP_LOAD_TYPE_UNION || loadType == MAP_LOAD_TYPE_UNDERGROUND || loadType == MAP_LOAD_TYPE_COLOSSEUM)
++        && PSPNativeRoomLost()) {
++        PSPNativeRoomLeaving();
++        if (loadType == MAP_LOAD_TYPE_UNION) {
++            sub_020545EC(fieldSystem);
++        } else if (loadType == MAP_LOAD_TYPE_UNDERGROUND) {
++            FieldTask_SetUndergroundMapChange(fieldSystem);
++        } else {
++            ScriptManager_Set(fieldSystem, SCRIPT_ID(COMMUNICATION_CLUB, 2), NULL);
++        }
++        return;
++    }
++
+     switch (loadType) {
+     case MAP_LOAD_TYPE_UNDERGROUND:
+--- a/main.c
++++ b/main.c
+@@ -250,4 +250,13 @@
+ {
+     int v0 = CommManager_GetResetType();
++    extern int PSPNativeLossTimeout(void);
++    extern void PSPNativeCommunicationRecovery(void);
++    // Local activities normally clean up themselves. Some require the DS
++    // communication reset, or can wait forever for a missing peer.
++    if ((v0 || PSPNativeLossTimeout()) && CommManager_IsInitialized()
++        && !CommManager_IsConnectedToWifi() && CommManager_GetCommType() != 17
++        && CARD_TryWaitBackupAsync()) {
++        PSPNativeCommunicationRecovery();
++    }
+ 
+     switch (v0) {
+--- a/overlay007__communication_club.c
++++ b/overlay007__communication_club.c
+@@ -1,2 +1,3 @@
++extern int PSPNativeLinkLost(void);
+ #include "overlay007/communication_club.h"
+ 
+@@ -468,5 +469,5 @@
+     CommClubMan_DisplayPersonalTrainerInfo(commClubMan);
+ 
+-    if (CommSys_CheckError()) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError())) {
+         sCommClubMan->retCode = COMM_CLUB_RET_ERROR;
+         CommClubMan_Disconnect();
+@@ -520,5 +521,5 @@
+     CommClubManager *v0 = (CommClubManager *)param1;
+ 
+-    if (CommSys_CheckError()) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError())) {
+         CommClubMan_DestroyList(task, v0);
+         CommClubMan_PrintMessage(0, FALSE);
+@@ -547,5 +548,5 @@
+     CommClubManager *commClubMan = data;
+ 
+-    if (CommSys_CheckError()) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError())) {
+         CommClubMan_DestroyList(task, commClubMan);
+         CommClubMan_PrintMessage(pl_msg_00000353_00000, FALSE);
+@@ -923,5 +924,5 @@
+     }
+ 
+-    if (CommSys_CheckError()) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError())) {
+         CommClubMan_Disconnect();
+         CommClubMan_DestroyList(task, commClubMan);
+@@ -1018,5 +1019,5 @@
+             CommClubMan_SetTask(ov7_0224ABA4);
+         }
+-    } else if (CommSys_CheckError() || ov7_0224B4E4()) {
++    } else if ((PSPNativeLinkLost() || CommSys_CheckError()) || ov7_0224B4E4()) {
+         if (v1 == MENU_NOTHING_CHOSEN) {
+             Menu_DestroyForExit(commClubMan->unk_60, 4);
+@@ -1188,5 +1189,5 @@
+     v1 = Menu_ProcessInputAndHandleExit(commClubMan->unk_60, 4);
+ 
+-    if (CommSys_CheckError() || (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError()) || (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
+         if (v1 == MENU_NOTHING_CHOSEN) {
+             Menu_DestroyForExit(commClubMan->unk_60, 4);
+@@ -1356,5 +1357,5 @@
+     v1 = Menu_ProcessInputAndHandleExit(commClubMan->unk_60, 4);
+ 
+-    if (CommSys_CheckError()) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError())) {
+         v1 = MENU_CANCEL;
+     }
+@@ -1375,5 +1376,5 @@
+     u32 v1 = 0xffffffff;
+ 
+-    if (CommSys_CheckError() || (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
++    if ((PSPNativeLinkLost() || CommSys_CheckError()) || (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
+         CommClubMan_SetTask(ov7_0224AD68);
+     } else {
+@@ -1452,5 +1453,5 @@
+     if ((CommSys_CurNetId() == 0) && (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
+         CommClubMan_SetTask(CommClubTask_ExitGuestRoom);
+-    } else if (ov7_0224B4E4() || CommSys_CheckError()) {
++    } else if (ov7_0224B4E4() || (PSPNativeLinkLost() || CommSys_CheckError())) {
+         CommClubMan_SetTask(CommClubTask_ExitGuestRoom);
+     } else if (FieldMessage_FinishedPrinting(sCommClubMan->printMsgIndex)) {
+@@ -1466,5 +1467,5 @@
+     if ((CommSys_CurNetId() == 0) && (CommSys_ConnectedCount() != commClubMan->connectedCnt)) {
+         CommClubMan_SetTask(CommClubTask_ExitGuestRoom);
+-    } else if (ov7_0224B4E4() || CommSys_CheckError()) {
++    } else if (ov7_0224B4E4() || (PSPNativeLinkLost() || CommSys_CheckError())) {
+         CommClubMan_SetTask(CommClubTask_ExitGuestRoom);
+         return;
+--- a/applications__naming_screen.c
++++ b/applications__naming_screen.c
+@@ -1063,6 +1063,10 @@
+ static NamingScreen *sNamingScreenDummy;
+ 
++extern void PSPKeyboardTrace(const char *stage);
++extern void FullDexNaming(int active);
++
+ static BOOL NamingScreen_Init(ApplicationManager *appMan, int *state)
+ {
++    FullDexNaming(TRUE);
+     NamingScreen *namingScreen;
+     NARC *narc;
+@@ -1078,9 +1082,12 @@
+         GXS_SetVisiblePlane(0);
+ 
++        PSPKeyboardTrace("create heap");
+         Heap_Create(HEAP_ID_APPLICATION, HEAP_ID_NAMING_SCREEN_APP, 0x20000 + 0x8000);
+ 
++        PSPKeyboardTrace("allocate screen");
+         namingScreen = ApplicationManager_NewData(appMan, sizeof(NamingScreen), HEAP_ID_NAMING_SCREEN_APP);
+         memset(namingScreen, 0, sizeof(NamingScreen));
+         namingScreen->bgConfig = BgConfig_New(HEAP_ID_NAMING_SCREEN_APP);
++        PSPKeyboardTrace("open resources");
+         narc = NARC_ctor(NARC_INDEX_DATA__NAMEIN, HEAP_ID_NAMING_SCREEN_APP);
+ 
+@@ -1103,15 +1110,21 @@
+ 
+         SetAutorepeat(4, 8);
++        PSPKeyboardTrace("graphics banks and backgrounds");
+         NamingScreen_InitGraphicsBanks();
+         NamingScreen_InitBgs(namingScreen->bgConfig);
+         NamingScreen_CopyParamsFromArgs(namingScreen, (NamingScreenArgs *)ApplicationManager_Args(appMan));
++        PSPKeyboardTrace("load tiles and fonts");
+         NamingScreen_LoadGraphicsFromNarc(namingScreen, narc);
+         Font_InitManager(FONT_SUBSCREEN, HEAP_ID_NAMING_SCREEN_APP);
+         SetVBlankCallback(NamingScreen_VBlankCallback, NULL);
++        PSPKeyboardTrace("character tables");
+         NamingScreen_InitCursorsAndChars(namingScreen, appMan);
+         Font_UseImmediateGlyphAccess(FONT_SYSTEM, HEAP_ID_NAMING_SCREEN_APP);
+         NamingScreen_TransferChars();
++        PSPKeyboardTrace("load sprite graphics");
+         NamingScreen_LoadObjectGfx(namingScreen, narc);
++        PSPKeyboardTrace("initialize sprites");
+         NamingScreen_InitSprites(namingScreen);
++        PSPKeyboardTrace("initialize windows");
+         NamingScreen_InitWindows(namingScreen, appMan, narc);
+         NamingScreen_PrintLastCharOfEntryBuf(
+@@ -1131,4 +1144,5 @@
+             1,
+             HEAP_ID_NAMING_SCREEN_APP);
++        PSPKeyboardTrace("enable layers and swap screens");
+         NamingScreen_ToggleEngineLayers(TRUE);
+ 
+@@ -1140,7 +1154,9 @@
+         break;
+     case 1:
++        PSPKeyboardTrace("second frame");
+         namingScreen = ApplicationManager_Data(appMan);
+ 
+         if (namingScreen->type == NAMING_SCREEN_TYPE_POKEMON) {
++            PSPKeyboardTrace("load Pokemon icon");
+             NamingScreen_LoadMonIcon(
+                 namingScreen->monIconCharData,
+@@ -1150,4 +1166,5 @@
+         }
+ 
++        PSPKeyboardTrace("palette animation");
+         sNamingScreenDummy = namingScreen;
+         // sub_0201567C creates a systask which changes the palette from the current palette to
+@@ -1156,4 +1173,5 @@
+         namingScreen->touchscreenIconBlinker = sub_0201567C(NULL, 1, 12, HEAP_ID_NAMING_SCREEN_APP);
+ 
++        PSPKeyboardTrace("initialization complete");
+         (*state) = NMS_APP_STATE_WAIT_FADE_IN;
+         return TRUE;
+@@ -1199,4 +1217,5 @@
+ 
+         if (namingScreen->delayUpdateCounter > 5) {
++            PSPKeyboardTrace("ready for input");
+             *state = NMS_APP_STATE_RUNNING;
+             namingScreen->delayUpdateCounter = 0;
+@@ -1396,4 +1415,5 @@
+     int i;
+ 
++    PSPKeyboardTrace("finalize name");
+     namingScreen->entryBuf[namingScreen->textCursorPos] = CHAR_EOS;
+ 
+@@ -1416,4 +1436,5 @@
+     }
+ 
++    PSPKeyboardTrace("release resources");
+     String_Free(namingScreen->groupTextString);
+ 
+@@ -1463,4 +1484,6 @@
+     SetVBlankCallback(NULL, NULL);
+     Heap_Destroy(HEAP_ID_NAMING_SCREEN_APP);
++    PSPKeyboardTrace("closed");
++    FullDexNaming(FALSE);
+ 
+     gSystem.whichScreenIs3D = DS_SCREEN_MAIN;
+@@ -1516,5 +1539,9 @@
+     namingScreen->playerGenderOrMonSpecies = namingScreenArgs->playerGenderOrMonSpecies;
+     namingScreen->monForm = namingScreenArgs->monForm;
++    // Keep the original caller limit within the allocated cursor slots.
+     namingScreen->maxChars = namingScreenArgs->maxChars;
++    if (namingScreen->maxChars > (int)NELEMS(namingScreen->textCursorSprites)) {
++        namingScreen->maxChars = NELEMS(namingScreen->textCursorSprites);
++    }
+     namingScreen->monGender = namingScreenArgs->monGender;
+     namingScreen->options = namingScreenArgs->options;
+@@ -1677,4 +1704,5 @@
+     if (namingScreenArgs->textInputStr) {
+         String_ToChars(namingScreenArgs->textInputStr, namingScreen->entryBufBak, 32);
++        namingScreen->entryBufBak[namingScreen->maxChars] = CHAR_EOS;
+     }
+ 
+@@ -2997,5 +3025,5 @@
+         }
+ 
+-        if (namingScreen->textCursorPos != namingScreen->maxChars) {
++        if (namingScreen->textCursorPos < namingScreen->maxChars) {
+             namingScreen->entryBuf[namingScreen->textCursorPos] = charCode;
+ 
+--- a/unk_02033200.c
++++ b/unk_02033200.c
+@@ -15,4 +15,5 @@
+ #include "easy_chat_sentence.h"
+ #include "heap.h"
++#include "network_icon.h"
+ #include "system.h"
+ #include "trainer_info.h"
+@@ -70,4 +71,7 @@
+ static u16 Unk_021C07B8 = 0;
+ static volatile int sWirelessDriverStatus;
++// Icon lifetime follows the request, even if asynchronous shutdown is
++// still pending. Keep the driver's readiness and sleep callbacks intact.
++static BOOL sWirelessSessionRequested;
+ 
+ void CommServerClient_Init(TrainerInfo *trainerInfo, BOOL param1)
+@@ -211,4 +215,5 @@
+     SleepLock(4);
+ 
++    sWirelessSessionRequested = TRUE;
+     sWirelessDriverStatus = WIRELESS_DRIVER_STATUS_CONNECTING;
+ 
+@@ -227,9 +232,11 @@
+ BOOL WirelessDriver_Initialized(void)
+ {
+-    return sWirelessDriverStatus != WIRELESS_DRIVER_STATUS_DISCONNECTED;
++    return sWirelessSessionRequested && sWirelessDriverStatus != WIRELESS_DRIVER_STATUS_DISCONNECTED;
+ }
+ 
+ void WirelessDriver_Shutdown(void)
+ {
++    sWirelessSessionRequested = FALSE;
++    NetworkIcon_Destroy();
+     WVR_TerminateAsync(WirelessDriver_ShutdownCallback, NULL);
+ }
+--- a/overlay005__ov5_021ECE40.c
++++ b/overlay005__ov5_021ECE40.c
+@@ -1635,9 +1635,13 @@
+ 
+     while (v0 < v1->unk_00) {
+         if (v2->unk_08 == NULL) {
++            // Scripted AddObject can submit a billboard before the next
++            // VBlank. Populate both VRAM keys before publishing the slot.
++            // Leave staging-data disposal to the existing after-VBlank task.
++            TextureResourceManager_UploadResourceToVRam(param0->unk_F0, param1);
+             v2->unk_08 = param0->unk_F0;
+             v2->unk_04 = param1;
+-            v2->unk_00 = 0;
++            v2->unk_00 = 1;
+ 
+             v1->unk_06 = 0;
+             return;
+--- a/overlay005__ov5_021D5EB8.c
++++ b/overlay005__ov5_021D5EB8.c
+@@ -825,7 +825,11 @@
+ static void ov5_021D6284(SysTask *param0, void *param1)
+ {
+     UnkStruct_ov5_021D61D0 *v0 = param1;
++    // Identify this screen-space particle list; other sprites remain HUD objects.
++    extern void FullDexWeatherSprites(int active);
++    FullDexWeatherSprites(1);
+     SpriteList_Update(v0->unk_130);
++    FullDexWeatherSprites(0);
+ }
+ 
+ static void ov5_021D6290(SpriteResourceTable *param0, int param1, int param2)
+@@ -897,6 +901,9 @@
+ void ov5_021D63A4(UnkStruct_ov5_021D6594 **param0)
+ {
+     int v0;
++
++    extern void FullDexWeatherBackgroundClear(void);
++    FullDexWeatherBackgroundClear();
+ 
+     if (*param0 != NULL) {
+         for (v0 = 0; v0 < 31; v0++) {
+@@ -1192,6 +1199,8 @@
+     }
+ 
+     if (v0->unk_02 != 0xffff) {
++        extern void FullDexWeatherBackgroundBegin(const void *effect, unsigned resource);
++        FullDexWeatherBackgroundBegin(v0, v0->unk_02);
+         GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG2, 0);
+ 
+         G2_SetBG2Priority(1);
+@@ -1226,6 +1235,8 @@
+     UnkStruct_ov5_021D69B8 *v0 = param0->unk_00 + param1;
+ 
+     if (v0->unk_02 != 0xffff) {
++        extern void FullDexWeatherBackgroundEnd(const void *effect);
++        FullDexWeatherBackgroundEnd(v0);
+         GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG2, 0);
+ 
+         G2_SetBG2Priority(3);
+@@ -1280,6 +1291,8 @@
+ static void ov5_021D69B8(UnkStruct_ov5_021D69B8 *param0)
+ {
+     if (param0->unk_02 != 0xffff) {
++        extern void FullDexWeatherBackgroundEnd(const void *effect);
++        FullDexWeatherBackgroundEnd(param0);
+         GXLayers_EngineAToggleLayers(GX_PLANEMASK_BG2, 0);
+ 
+         G2_SetBG2Priority(3);
+--- a/sprite.c
++++ b/sprite.c
+@@ -785,6 +785,10 @@
+ {
+     VecFx32 pos = sprite->position;
+ 
++    // A particle may assemble several OAM cells. Give all of them one anchor.
++    extern void FullDexWeatherAnchor(int x);
++    FullDexWeatherAnchor(pos.x >> FX32_SHIFT);
++
+     NNS_G2dSetRendererImageProxy(list->renderer, &sprite->imageProxy, &sprite->paletteProxy);
+     NNS_G2dBeginRendering(list->renderer);
+     NNS_G2dPushMtx();
+--- a/render_oam.c
++++ b/render_oam.c
+@@ -88,7 +88,9 @@
+ void RenderOam_Transfer(void)
+ {
+     if (sOamManager) {
++        extern void FullDexWeatherTransfer(void);
+         NNS_G2dApplyAndResetOamManagerBuffer(&sOamManager->mainScreenOam);
++        FullDexWeatherTransfer();
+         NNS_G2dApplyAndResetOamManagerBuffer(&sOamManager->subScreenOam);
+     }
+ }
+@@ -128,7 +130,9 @@
+ 
+ void RenderOam_ClearMain(enum HeapID heapID)
+ {
++    extern void FullDexWeatherClear(void);
+     Utility_Clear2DMainOAM(heapID);
++    FullDexWeatherClear();
+ }
+ 
+ void RenderOam_ClearSub(enum HeapID heapID)
+@@ -138,7 +142,12 @@
+ 
+ static BOOL AddToMainOamManager(const GXOamAttr *oam, u16 affineIdx, BOOL unused)
+ {
++    unsigned index = sOamManager->mainScreenOam.managedAttrArea.currentIdx;
+     BOOL result = NNS_G2dEntryOamManagerOamWithAffineIdx(&sOamManager->mainScreenOam, oam, affineIdx);
++    extern void FullDexWeatherObject(unsigned index);
++    if (result) {
++        FullDexWeatherObject(index);
++    }
+     // PSP: a full OAM buffer drops the sprite, as on a retail cartridge (asserts stripped). One frame of the Fly
+     // take-off cut-in asks for 132 of the 124 main-screen slots; with kept asserts that crashed.
+     #ifndef SDK_BUILD_PSP

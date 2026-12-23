@@ -91,5 +91,6 @@ audio_bank.o: ../native-audio-probe/snd_bank.c
 audio_loader.o: ../native-probe/libntrsystem/libraries/snd/src/sndarc_loader.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-sas_out.o: sas_out.c
+sas_out.o: CFLAGS += -DPSPOKE_SOULSILVER
+sas_out.o: sas_out.c ../native-audio-sound/sas_out.c ../shared/config.h
 	$(CC) $(CFLAGS) -c $< -o $@

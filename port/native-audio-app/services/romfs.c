@@ -1,8 +1,12 @@
 // Read-only native PSP NitroFS backend. All ROM handles are opened "rb".
+#ifdef PSPOKE_FULLDEX
+#include <pspkernel.h>
+#endif
 #include <nitro/fs.h>
 #include <nitro/card.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 extern void PSPNativeMemLog(const char*fmt,...);
@@ -39,43 +43,141 @@ static BOOL ready;
 #define OPT_ROM_CACHE 1
 #define ROM_CACHE_BLOCK  0x4000u                   /* 16 KiB, aligned to absolute ROM offset */
 #define ROM_CACHE_BLOCKS 32                         /* 32 * 16 KiB = 512 KiB, static */
-static unsigned char romCache[ROM_CACHE_BLOCKS][ROM_CACHE_BLOCK] __attribute__((aligned(16)));
-static u32 romCacheTag[ROM_CACHE_BLOCKS];
-static u32 romCacheLen[ROM_CACHE_BLOCKS];
-static u32 romCacheLRU[ROM_CACHE_BLOCKS];
+#endif
+
+static FILE *OpenRomStream(void){
+ FILE *stream=fopen(romPath,"rb");
+#ifdef OPT_ROM_CACHE
+ // Match newlib's buffer to the aligned cache fills. Its small default
+ // buffer splits each block into many Memory Stick reads during map loads.
+ // If allocation fails, keep using the stream with its default buffering.
+ if(stream)setvbuf(stream,NULL,_IOFBF,ROM_CACHE_BLOCK);
+#endif
+ return stream;
+}
+
+#ifdef OPT_ROM_CACHE
+static unsigned char generalCache[ROM_CACHE_BLOCKS][ROM_CACHE_BLOCK] __attribute__((aligned(16)));
+#ifdef PSPOKE_FULLDEX
+// Keep field resources resident across menu/battle loads. Allocate outside
+// the renderer heap, with a fallback to the original cache on low memory.
+#define FIELD_BLOCKS 160
+static unsigned char (*fieldCache)[ROM_CACHE_BLOCK];
+static SceUID fieldMemory=-1;
+static int inField;
+static u8 blockSlot[8192]; // 128 MiB ROM. Validate tags even after eviction.
+static void StartFieldCache(void){
+ if(fieldMemory>=0 || sceKernelMaxFreeMemSize()<12*1024*1024)return;
+ fieldMemory=sceKernelAllocPartitionMemory(2,"field-rom",PSP_SMEM_High,FIELD_BLOCKS*ROM_CACHE_BLOCK,NULL);
+ if(fieldMemory>=0)fieldCache=sceKernelGetBlockHeadAddr(fieldMemory);
+}
+#else
+#define FIELD_BLOCKS 0
+#endif
+#define TOTAL_BLOCKS (ROM_CACHE_BLOCKS+FIELD_BLOCKS)
+static unsigned char *BlockData(int slot){
+#ifdef PSPOKE_FULLDEX
+ if(slot>=ROM_CACHE_BLOCKS)return fieldCache[slot-ROM_CACHE_BLOCKS];
+#endif
+ return generalCache[slot];
+}
+static u32 romCacheTag[TOTAL_BLOCKS];
+static u32 romCacheLen[TOTAL_BLOCKS];
+static u32 romCacheLRU[TOTAL_BLOCKS];
 static u32 romCacheClock;
 static int romCacheInit;
+static u32 nextStreamOffset=0xffffffffu;
+#ifdef PSPOKE_FULLDEX
+static unsigned readUs,readBlocks,seekCount;
+void FullDexTakeReads(unsigned *us,unsigned *blocks,unsigned *seeks){
+ *us=readUs;*blocks=readBlocks;*seeks=seekCount;
+ readUs=readBlocks=seekCount=0;
+}
+#endif
 #define CACHE_EMPTY 0xffffffffu
 static unsigned st_readCalls,st_blockHit,st_blockMiss;
 static unsigned long long st_readBytes;
+#ifdef PSPOKE_FULLDEX
+#include "../../shared/rom_read.h"
+#endif
 static s32 RomCachedRead(u32 pos,void*dst,u32 len){
- if(!romCacheInit){for(int i=0;i<ROM_CACHE_BLOCKS;i++)romCacheTag[i]=CACHE_EMPTY;romCacheInit=1;}
+ if(!romCacheInit){
+  nextStreamOffset=CACHE_EMPTY;
+  for(int i=0;i<TOTAL_BLOCKS;i++)romCacheTag[i]=CACHE_EMPTY;
+#ifdef PSPOKE_FULLDEX
+  StartFieldCache();
+#endif
+  romCacheInit=1;
+ }
  unsigned char*out=dst;u32 done=0;
  while(done<len){
   u32 p=pos+done,base=p&~(ROM_CACHE_BLOCK-1);
   int slot=-1;
+  int first=0,limit=ROM_CACHE_BLOCKS;
+#ifdef PSPOKE_FULLDEX
+  unsigned key=(base/ROM_CACHE_BLOCK)&8191;
+  int candidate=blockSlot[key];
+  if(romCacheTag[candidate]==base)slot=candidate;
+  if(inField && fieldCache){
+   first=ROM_CACHE_BLOCKS;limit=TOTAL_BLOCKS;
+   // Promote a previously shared block without another device read.
+   if(slot>=0 && slot<first){
+    int dst=first;
+    for(int i=first+1;i<limit;i++)if(romCacheLRU[i]<romCacheLRU[dst])dst=i;
+    memcpy(BlockData(dst),BlockData(slot),romCacheLen[slot]);
+    romCacheTag[dst]=base;romCacheLen[dst]=romCacheLen[slot];
+    romCacheTag[slot]=CACHE_EMPTY;romCacheLRU[slot]=0;
+    blockSlot[key]=dst;slot=dst;
+   }
+  }
+#else
   for(int i=0;i<ROM_CACHE_BLOCKS;i++)if(romCacheTag[i]==base){slot=i;break;}
+#endif
   if(slot<0){
-   slot=0;for(int i=1;i<ROM_CACHE_BLOCKS;i++)if(romCacheLRU[i]<romCacheLRU[slot])slot=i;
+   slot=first;for(int i=first+1;i<limit;i++)if(romCacheLRU[i]<romCacheLRU[slot])slot=i;
    u32 want=ROM_CACHE_BLOCK;if((uint64_t)base+want>romSize)want=romSize>base?romSize-base:0;
+#ifdef PSPOKE_FULLDEX
+   static unsigned seen;
+   extern int PSPNativeResumedSince(unsigned*);
+   int reopen=PSPNativeResumedSince(&seen);
+   int seek=reopen || base!=nextStreamOffset;
+   nextStreamOffset=CACHE_EMPTY;
+   unsigned readStart=sceKernelGetSystemTimeLow();
+   romCacheTag[slot]=CACHE_EMPTY;
+   if(!FillRomBlock(&romStream,OpenRomStream,BlockData(slot),base,want,seek,reopen))return done?(s32)done:-1;
+   size_t got=want;
+#else
    /* A sticky EOF/error flag left by an earlier read must not short-circuit this one (the original
       per-read code cleared it; on SoulSilver dropping this silenced the sound banks). */
    {static unsigned seen;extern int PSPNativeResumedSince(unsigned*);
-    if(PSPNativeResumedSince(&seen)){FILE*s=fopen(romPath,"rb");if(s){fclose(romStream);romStream=s;}else{romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}}}
+    if(PSPNativeResumedSince(&seen)){nextStreamOffset=CACHE_EMPTY;FILE*s=OpenRomStream();if(s){fclose(romStream);romStream=s;}else{romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}}}
    clearerr(romStream);
-   if(fseek(romStream,(long)base,SEEK_SET)){romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}
-   size_t got=want?fread(romCache[slot],1,want,romStream):0;
+   // Cache hits leave the shared stream untouched. Only successful
+   // fills establish its next position, including across file handles.
+   int seek=base!=nextStreamOffset;
+   nextStreamOffset=CACHE_EMPTY;
+   if(seek && fseek(romStream,(long)base,SEEK_SET)){romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}
+   size_t got=want?fread(BlockData(slot),1,want,romStream):0;
    /* Error OR an unexpected short read: never cache a poisoned block (want is already clamped at the
       ROM end, so a full read always has got == want). */
    if(want&&(ferror(romStream)||got!=want)){clearerr(romStream);romCacheTag[slot]=CACHE_EMPTY;return done?(s32)done:-1;}
+#endif
+   nextStreamOffset=base+(u32)got;
+#ifdef PSPOKE_FULLDEX
+   readUs+=sceKernelGetSystemTimeLow()-readStart;
+   readBlocks++;seekCount+=seek;
+#endif
    romCacheTag[slot]=base;romCacheLen[slot]=(u32)got;st_blockMiss++;
+#ifdef PSPOKE_FULLDEX
+   blockSlot[key]=slot;
+#endif
   }else st_blockHit++;
   romCacheLRU[slot]=++romCacheClock;
   u32 off=p-base;
   if(off>=romCacheLen[slot])break;
   u32 avail=romCacheLen[slot]-off,chunk=len-done;
   if(chunk>avail)chunk=avail;
-  memcpy(out+done,romCache[slot]+off,chunk);
+  memcpy(out+done,BlockData(slot)+off,chunk);
   done+=chunk;
   if(romCacheLen[slot]<ROM_CACHE_BLOCK)break;
  }
@@ -84,15 +186,27 @@ static s32 RomCachedRead(u32 pos,void*dst,u32 len){
 #endif
 static u16 U16(const void*p){const u8*b=p;return b[0]|((u16)b[1]<<8);}
 static u32 U32(const void*p){const u8*b=p;return U16(b)|((u32)U16(b+2)<<16);}
+#ifdef PSPOKE_FULLDEX
+void FullDexFieldResources(int active){
+#ifdef OPT_ROM_CACHE
+ inField=active;
+#endif
+}
+#endif
 BOOL PSPNativeRomFS_SetPath(const char*path){if(ready||!path||strlen(path)>=sizeof(romPath))return FALSE;strcpy(romPath,path);return TRUE;}
 void FS_End(void){free(tables);tables=fat=fnt=NULL;ready=FALSE;if(romStream){fclose(romStream);romStream=NULL;}
 #ifdef OPT_ROM_CACHE
- for(int i=0;i<ROM_CACHE_BLOCKS;i++)romCacheTag[i]=CACHE_EMPTY;
+ romCacheInit=0;
+ memset(romCacheLRU,0,sizeof romCacheLRU);
+#ifdef PSPOKE_FULLDEX
+ if(fieldMemory>=0)sceKernelFreePartitionMemory(fieldMemory);
+ fieldMemory=-1;fieldCache=NULL;inField=0;
+#endif
 #endif
  memset(&archive,0,sizeof(archive));}
 void FS_Init(u32 channel){
  dma=channel;if(ready)return;
- FILE*stream=fopen(romPath,"rb");if(!stream)return;
+ FILE*stream=OpenRomStream();if(!stream)return;
  if(fseek(stream,0,SEEK_END)){fclose(stream);return;}
  long length=ftell(stream);if(length<512){fclose(stream);return;}romSize=(u32)length;
  if(fseek(stream,0,SEEK_SET)||fread(header,1,512,stream)!=512){fclose(stream);return;}
@@ -151,7 +265,11 @@ BOOL FS_ConvertPathToFileID(FSFileID*id,const char*path){u32 result;if(!id||!Res
 BOOL FS_OpenFileDirect(FSFile*f,FSArchive*a,u32 top,u32 bottom,u32 index){
  if(!ready||!f||f->pcFilePtr||a!=&archive||top>bottom||bottom>romSize)return FALSE;
  if(!romStream){openFailures++;PSPNativeMemLog("[ROMFS] no rom stream (open #%u) index=%u",openFailures,(unsigned)index);return FALSE;}
- openFiles++;if(openFiles>openFilesHigh){openFilesHigh=openFiles;if(!(openFilesHigh%8))PSPNativeMemLog("[ROMFS] concurrent open files high water %u",openFilesHigh);}
+ openFiles++;if(openFiles>openFilesHigh){openFilesHigh=openFiles;
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
+ if(!(openFilesHigh%8))PSPNativeMemLog("[ROMFS] concurrent open files high water %u",openFilesHigh);
+#endif
+ }
  f->pcFilePtr=romStream;f->arc=a;f->stat=FS_FILE_STATUS_IS_FILE;f->error=FS_RESULT_SUCCESS;
  f->prop.file.own_id=index;f->prop.file.top=top;f->prop.file.bottom=bottom;f->prop.file.pos=top;return TRUE;
 }
@@ -171,7 +289,7 @@ s32 FS_ReadFile(FSFile*f,void*dst,s32 len){
  if(n<0){readFailures++;PSPNativeMemLog("[ROMFS] read failed pos=%u (failure #%u)",(unsigned)f->prop.file.pos,readFailures);f->error=FS_RESULT_FAILURE;return -1;}
  f->prop.file.pos+=(u32)n;
  if(n!=len){readFailures++;PSPNativeMemLog("[ROMFS] short read %u/%d at %u (failure #%u)",(unsigned)n,(int)len,(unsigned)(f->prop.file.pos-n),readFailures);}
- f->error=FS_RESULT_SUCCESS;return n;
+ f->error=n==len?FS_RESULT_SUCCESS:FS_RESULT_FAILURE;return n;
 #else
  /* The handle is shared, so this file's position is only true right now. */
  if(fseek(f->pcFilePtr,(long)f->prop.file.pos,SEEK_SET)){readFailures++;PSPNativeMemLog("[ROMFS] seek failed pos=%u (failure #%u)",(unsigned)f->prop.file.pos,readFailures);f->error=FS_RESULT_FAILURE;return -1;}
