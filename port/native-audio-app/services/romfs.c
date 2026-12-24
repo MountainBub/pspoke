@@ -9,7 +9,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../shared/config.h"
 extern void PSPNativeMemLog(const char*fmt,...);
 static char romPath[512]="Platinum.nds";
 /* One shared stdio handle for the whole ROM.
@@ -29,7 +28,6 @@ static unsigned char header[512] __attribute__((aligned(4)));
 static unsigned char *tables,*fat,*fnt;
 static u32 romSize,fatSize,fntSize,dirCount,currentDir,dma;
 static BOOL ready;
-static int fullDexMode;
 
 /* ---- ROM block cache -------------------------------------------------------------------------
  * Every FS_ReadFile is an fseek()+fread() on the one shared 128 MB ROM handle. On a real Memory
@@ -69,7 +67,7 @@ static SceUID fieldMemory=-1;
 static int inField;
 static u8 blockSlot[8192]; // 128 MiB ROM. Validate tags even after eviction.
 static void StartFieldCache(void){
- if(!fullDexMode || fieldMemory>=0 || sceKernelMaxFreeMemSize()<12*1024*1024)return;
+ if(fieldMemory>=0 || sceKernelMaxFreeMemSize()<12*1024*1024)return;
  fieldMemory=sceKernelAllocPartitionMemory(2,"field-rom",PSP_SMEM_High,FIELD_BLOCKS*ROM_CACHE_BLOCK,NULL);
  if(fieldMemory>=0)fieldCache=sceKernelGetBlockHeadAddr(fieldMemory);
 }
@@ -191,7 +189,7 @@ static u32 U32(const void*p){const u8*b=p;return U16(b)|((u32)U16(b+2)<<16);}
 #ifdef PSPOKE_FULLDEX
 void FullDexFieldResources(int active){
 #ifdef OPT_ROM_CACHE
- inField=fullDexMode && active;
+ inField=active;
 #endif
 }
 #endif
@@ -207,7 +205,7 @@ void FS_End(void){free(tables);tables=fat=fnt=NULL;ready=FALSE;if(romStream){fcl
 #endif
  memset(&archive,0,sizeof(archive));}
 void FS_Init(u32 channel){
- dma=channel;if(ready)return;fullDexMode=PSPokeLoadConfig(0).wideField;
+ dma=channel;if(ready)return;
  FILE*stream=OpenRomStream();if(!stream)return;
  if(fseek(stream,0,SEEK_END)){fclose(stream);return;}
  long length=ftell(stream);if(length<512){fclose(stream);return;}romSize=(u32)length;
@@ -268,10 +266,8 @@ BOOL FS_OpenFileDirect(FSFile*f,FSArchive*a,u32 top,u32 bottom,u32 index){
  if(!ready||!f||f->pcFilePtr||a!=&archive||top>bottom||bottom>romSize)return FALSE;
  if(!romStream){openFailures++;PSPNativeMemLog("[ROMFS] no rom stream (open #%u) index=%u",openFailures,(unsigned)index);return FALSE;}
  openFiles++;if(openFiles>openFilesHigh){openFilesHigh=openFiles;
-#ifdef PSP_NATIVE_DEV
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
  if(!(openFilesHigh%8))PSPNativeMemLog("[ROMFS] concurrent open files high water %u",openFilesHigh);
-#else
- if(!fullDexMode && !(openFilesHigh%8))PSPNativeMemLog("[ROMFS] concurrent open files high water %u",openFilesHigh);
 #endif
  }
  f->pcFilePtr=romStream;f->arc=a;f->stat=FS_FILE_STATUS_IS_FILE;f->error=FS_RESULT_SUCCESS;

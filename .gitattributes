@@ -11,3 +11,6 @@
 
 # Vendored third-party sources (bundled ndspy): keep exactly as committed upstream.
 port/soulsilver-native-data/python/** -text
+
+# A single space marks empty context lines in unified diffs.
+*.patch text eol=lf whitespace=-blank-at-eol

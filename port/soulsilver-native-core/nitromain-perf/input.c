@@ -7,50 +7,30 @@
 static TPData point={128,96,0,TP_VALIDITY_VALID},sample;
 static unsigned rtcReads;
 static int touchMode;static unsigned previous,layoutToggles,fastForwardToggles;static BOOL sampling,rtcReady;
-static int fullDexMode;
 static TPCalibrateParam calibration;
 static const unsigned buttons[12]={PSP_CTRL_CIRCLE,PSP_CTRL_CROSS,PSP_CTRL_SELECT,PSP_CTRL_START,PSP_CTRL_RIGHT,PSP_CTRL_LEFT,PSP_CTRL_UP,PSP_CTRL_DOWN,PSP_CTRL_RTRIGGER,PSP_CTRL_LTRIGGER,PSP_CTRL_TRIANGLE,PSP_CTRL_SQUARE};
-extern int PSPNativeFullDexEnabled(void);
 void PSPNativeInputStep(unsigned bits,unsigned ax,unsigned ay){
- unsigned combo,tap,tapKey,screen=PSP_CTRL_SELECT|PSP_CTRL_LTRIGGER,keys=0;
- static unsigned suppressed;
- if(fullDexMode){
-  combo=PSP_CTRL_SELECT|PSP_CTRL_LTRIGGER;
-  tap=PSP_CTRL_CIRCLE;
-  tapKey=PAD_BUTTON_A;
-  suppressed &= bits;
-  if(!(bits&PSP_CTRL_RTRIGGER)&&(bits&combo)==combo&&(previous&combo)!=combo){
-   touchMode=!touchMode;
-   suppressed|=combo;
-  }
- }else{
-  combo=PSP_CTRL_SELECT|PSP_CTRL_CROSS;
-  tap=PSP_CTRL_LTRIGGER;
-  tapKey=PAD_BUTTON_L;
-  if((bits&PSP_CTRL_RTRIGGER)&&!(previous&PSP_CTRL_RTRIGGER))touchMode=!touchMode;
-  if((bits&combo)==combo&&(previous&combo)!=combo)touchMode=!touchMode;
-  if((bits&screen)==screen&&(previous&screen)!=screen)touchMode=!touchMode;
- }
- /* SELECT+TRIANGLE (issue #18) switches between both screens and one screen at full height; in standard layout R still picks which.
+ unsigned combo=PSP_CTRL_SELECT|PSP_CTRL_CROSS,screen=PSP_CTRL_SELECT|PSP_CTRL_LTRIGGER,keys=0;
+ /* R toggles stylus mode (as on Platinum); SELECT+CROSS still works. R is not forwarded to the game. */
+ if((bits&PSP_CTRL_RTRIGGER)&&!(previous&PSP_CTRL_RTRIGGER))touchMode=!touchMode;
+ if((bits&combo)==combo&&(previous&combo)!=combo)touchMode=!touchMode;
+ if((bits&screen)==screen&&(previous&screen)!=screen)touchMode=!touchMode;
+ /* SELECT+TRIANGLE (issue #18) switches between both screens and one screen at full height; R still picks which.
     The two buttons are not passed to the game while held together. */
  /* SELECT+SQUARE toggles 2x fast-forward (frame.c); likewise kept from the game while held together. */
  {unsigned layout=PSP_CTRL_SELECT|PSP_CTRL_TRIANGLE,ff=PSP_CTRL_SELECT|PSP_CTRL_SQUARE;
   if((bits&layout)==layout&&(previous&layout)!=layout)layoutToggles++;if((bits&ff)==ff&&(previous&ff)!=ff)fastForwardToggles++;
-  previous=bits;if((bits&layout)==layout)bits&=~layout;if((bits&ff)==ff)bits&=~ff;}
- if(!fullDexMode&&(bits&screen)==screen)bits&=~screen;
- unsigned tapping=bits&tap;
- if(fullDexMode){if(touchMode)suppressed|=bits&tap;bits&=~suppressed;}
- else bits&=~PSP_CTRL_RTRIGGER;
+  previous=bits;if((bits&screen)==screen)bits&=~screen;if((bits&layout)==layout)bits&=~layout;if((bits&ff)==ff)bits&=~ff;}bits&=~PSP_CTRL_RTRIGGER;
  for(unsigned i=0;i<12;i++)if(bits&buttons[i])keys|=1u<<i;
  int x=point.x,y=point.y;
  /* Stylus mode (user request): only the analog stick moves the cursor, so the D-pad and face
     buttons keep working as normal DS input. L is the tap and is not passed to the game.
     Speed grows with tilt: dead zone 24, up to 5 px/frame at full tilt, sub-pixel steps kept. */
- if(touchMode){static int fx,fy;int dx=(int)ax-128,dy=(int)ay-128;keys&=~tapKey;
+ if(touchMode){static int fx,fy;int dx=(int)ax-128,dy=(int)ay-128;keys&=~PAD_BUTTON_L;
   dx=dx>-24&&dx<24?0:dx>0?dx-24:dx+24;dy=dy>-24&&dy<24?0:dy>0?dy-24:dy+24;
   fx+=dx*5*256/104;fy+=dy*5*256/104;x+=fx/256;y+=fy/256;fx%=256;fy%=256;}
  point.x=x<0?0:x>255?255:x;point.y=y<0?0:y>191?191:y;
- point.touch=touchMode&&tapping?1:0;point.validity=TP_VALIDITY_VALID;
+ point.touch=touchMode&&(bits&PSP_CTRL_LTRIGGER)?1:0;point.validity=TP_VALIDITY_VALID;
  s_reg_PAD_KEYINPUT=(~keys)&PAD_KEYPORT_MASK;
  *(vu16*)(uintptr_t)HW_BUTTON_XY_BUF=(~keys)&PAD_RCNTPORT_MASK; // PSP has no closing DS lid.
 }
@@ -78,7 +58,7 @@ void PSPNativeInputPoll(void){
   PSPNativeInputStep(e->bits,e->x,e->y);replayFrame++;return;
  }
  SceCtrlData pad;if(sceCtrlPeekBufferPositive(&pad,1)<0){printf("[INPUT] PSP pad read failed\n");abort();}PSPNativeInputStep(pad.Buttons,pad.Lx,pad.Ly);}
-void TP_Init(void){fullDexMode=PSPNativeFullDexEnabled();sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);touchMode=0;previous=0;sampling=FALSE;point=(TPData){128,96,0,TP_VALIDITY_VALID};PSPNativeInputStep(0,128,128);}
+void TP_Init(void){sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);touchMode=0;previous=0;sampling=FALSE;point=(TPData){128,96,0,TP_VALIDITY_VALID};PSPNativeInputStep(0,128,128);}
 BOOL TP_GetUserInfo(TPCalibrateParam*p){if(!p)return FALSE;*p=(TPCalibrateParam){0,0,256,256};return TRUE;}
 void TP_SetCalibrateParam(const TPCalibrateParam*p){if(!p||p->x0||p->y0||p->xDotSize!=256||p->yDotSize!=256){printf("[INPUT] unsupported non-identity touch calibration\n");abort();}calibration=*p;}
 void TP_GetCalibratedPoint(TPData*out,const TPData*raw){if(!out||!raw)abort();*out=*raw;}
@@ -104,7 +84,7 @@ RTCResult RTC_GetDateTimeAsync(RTCDate*d,RTCTime*t,RTCCallback cb,void*arg){
 unsigned PSPNativeRTCReadCount(void){return rtcReads;}
 unsigned PSPNativeInputLayoutToggles(void){return layoutToggles;}
 unsigned PSPNativeInputFastForwardToggles(void){return fastForwardToggles;}
-int PSPNativeInputQuitRequested(void){if(fullDexMode)return 0;unsigned combo=PSP_CTRL_LTRIGGER|PSP_CTRL_RTRIGGER|PSP_CTRL_SELECT;return (previous&combo)==combo;}
+int PSPNativeInputQuitRequested(void){unsigned combo=PSP_CTRL_LTRIGGER|PSP_CTRL_RTRIGGER|PSP_CTRL_SELECT;return (previous&combo)==combo;}
 
 void PSPNativeInputGetRenderState(unsigned*keys,int*mode,int*down,int*x,int*y){if(keys)*keys=PAD_Read();if(mode)*mode=touchMode;if(down)*down=point.touch;if(x)*x=point.x;if(y)*y=point.y;}
 

@@ -12,6 +12,11 @@ typedef struct {
 
 static inline PSPokeConfig PSPokeReadConfig(FILE *file, int singleDefault) {
     PSPokeConfig cfg = {0, singleDefault, 35, 0, 1, 1, 1, 1, 0};
+#ifdef PSPOKE_FULLDEX
+    // A missing or partial config must behave like a fresh installation.
+    cfg.single = cfg.wideField = 1;
+    cfg.display = 4; // area
+#endif
     char line[96];
     while (file && fgets(line, sizeof line, file)) {
         line[strcspn(line, "\r\n")] = 0;

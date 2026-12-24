@@ -8,7 +8,7 @@ source_dir=${1:?Pass the built game directory}
 [[ -f "$source_dir/EBOOT.PBP" ]] || { echo "Missing EBOOT.PBP" >&2; exit 1; }
 [[ -f "$source_dir/pspoke.cfg" ]] || { echo "Missing pspoke.cfg" >&2; exit 1; }
 case "${2:-platinum}" in
-  platinum) folder=NativePlatinum ;;
+  platinum|fulldex) folder=NativePlatinum ;;
   soulsilver) folder=NativeSoulSilver ;;
   *) echo "Unknown release target" >&2; exit 1 ;;
 esac

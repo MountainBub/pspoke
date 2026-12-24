@@ -8,8 +8,6 @@
 #include "../shared/ss_scenes.h"
 #endif
 namespace FullDex {
-extern "C" int PSPNativeFullDexEnabled(void);
-static bool enabled(){return PSPNativeFullDexEnabled()!=0;}
 enum Scene { Top, Field, Party, Pair, Bottom, YesNo, Ball, First, Commands, Moves, Arena, Starter, Registration, Launch, Bag, PC, Map, Phone };
 static Scene scene=Top;
 // Show both engines before the first application, through the opening
@@ -18,26 +16,25 @@ static Scene scene=Top;
 // SoulSilver controls both screens directly during its opening.
 static bool bootPair=false;
 #else
-static bool bootPair=false;
+static bool bootPair=true;
 #endif
-extern "C" void FullDexBootPair(int active){if(enabled())bootPair=active!=0;}
+extern "C" void FullDexBootPair(int active){bootPair=active!=0;}
 // The League fight uses a frozen field, two portraits and live particles.
 static int eliteState=-1;
 static bool eliteSaved;
 static unsigned eliteFrame;
 extern "C" void FullDexEliteState(int state){
-    if(!enabled())return;
     if(state<=0 || state>=14)eliteSaved=false;
     eliteFrame=frames;
     eliteState=state;
 }
-static bool eliteActive(){return enabled() && eliteState>=1 && eliteState<14 && frames-eliteFrame<3;}
+static bool eliteActive(){return eliteState>=1 && eliteState<14 && frames-eliteFrame<3;}
 // Two 192px ribbons originally cover [-24,280). Moving each 24px
 // leaves six pixels of overscan per side and a 32px overlap under VS.
-extern "C" int FullDexEliteShift(){return enabled() && SingleLayout() && displayMode!=2 ? 24 : 0;}
+extern "C" int FullDexEliteShift(){return SingleLayout() && displayMode!=2 ? 24 : 0;}
 static int gymState=-1;
 static unsigned gymFrame;
-static bool gymTransition(){ return enabled() && gymState>=0 && frames-gymFrame<180; }
+static bool gymTransition(){ return gymState>=0 && frames-gymFrame<180; }
 static bool gymBanner(){ return gymTransition() && gymState>=3 && gymState<15; }
 static unsigned gymDim;
 static bool reuseGymWorld;
@@ -50,7 +47,6 @@ static unsigned backdropFrame=~0u,backdropDim,backdropHits;
 static unsigned poisonFrame;
 static int poisonOffset;
 extern "C" void FullDexPoisonOffset(int pixels){
-    if(!enabled())return;
     poisonFrame=frames;
     poisonOffset=pixels;
 }
@@ -60,21 +56,21 @@ static int poisonShift(int row){
 }
 static const void *flashMask;
 static constexpr unsigned fieldOverlay=0x1b8000;
-extern "C" void FullDexGymState(int state){if(enabled()){gymState=state;gymFrame=frames;}}
+extern "C" void FullDexGymState(int state){gymState=state;gymFrame=frames;}
 #ifdef PSPOKE_SOULSILVER
 static unsigned stamp=~0u;
 #else
 static unsigned stamp;
 #endif
 static unsigned levelFrame=~0u;
-static bool levelPanel(){ return enabled() && levelFrame==frames; }
+static bool levelPanel(){ return levelFrame==frames; }
 static int selection;
 static int sliceHeight, sliceOffset;
 // The message strip is not ready during setup. Hide only that strip;
 // the arena must show the game's own brightness from its first frame.
 static unsigned introStart=~0u;
 static bool pendingBattleMessage(){
-    return enabled() && scene==Arena && stamp==frames && introStart!=~0u && frames-introStart<12;
+    return scene==Arena && stamp==frames && introStart!=~0u && frames-introStart<12;
 }
 static const void *hmSprites;
 static const void *banner, *levelCard, *hud, *world, *sides, *arenaImage;
@@ -87,13 +83,12 @@ constexpr int arenaStride=384, arenaWidth=256+2*marginWidth;
 constexpr int registrationStride=(arenaWidth+1+15)&~15;
 constexpr int arenaLeft=(arenaStride-arenaWidth)/2;
 static_assert(arenaLeft>=marginGuard);
-static bool starterActive(){ return enabled() && stamp==frames && scene==Starter; }
+static bool starterActive(){ return stamp==frames && scene==Starter; }
 static unsigned menuFrame=~0u;
 static bool battlePanel(){
-    return enabled() && stamp==frames && (scene==Arena || scene==First || scene==Commands || (scene==Moves && selection>=0));
+    return stamp==frames && (scene==Arena || scene==First || scene==Commands || (scene==Moves && selection>=0));
 }
 static void show(Scene next, int cursor=0) {
-    if(!enabled())return;
     // Battle bag/party tasks take priority over a parent still checking input.
     if (stamp==frames && scene==Registration) return;
     if (stamp==frames && scene==Bottom && next>=First) return;
@@ -618,39 +613,37 @@ struct Canvas {
     }
 };
 }
-extern "C" void FullDexStartMenu(){if(FullDex::enabled())FullDex::menuFrame=frames;}
+extern "C" void FullDexStartMenu(){FullDex::menuFrame=frames;}
 static int FullDexBattleMargin(){
-    return FullDex::enabled() && SingleLayout() && displayMode!=2 ? FullDex::marginWidth : 0;
+    return SingleLayout() && displayMode!=2 ? FullDex::marginWidth : 0;
 }
 extern "C" int FullDexTrainerExitDistance(){
     // The final throwing pose reaches beyond the original 40-pixel cutoff.
     return FullDexBattleMargin() ? FullDex::marginWidth+64 : 40;
 }
 static bool hmRendering;
-extern "C" void FullDexHMRendering(int active){if(FullDex::enabled())hmRendering=active!=0;}
+extern "C" void FullDexHMRendering(int active){hmRendering=active!=0;}
 extern "C" int FullDexVisibleMargin(){
-    if(FullDex::enabled() && hmRendering && SingleLayout() && displayMode!=2)return FullDex::marginWidth;
+    if(hmRendering && SingleLayout() && displayMode!=2)return FullDex::marginWidth;
     return FullDex::battlePanel() ? FullDexBattleMargin() : 0;
 }
-extern "C" void FullDexLevelPanel(){ if(FullDex::enabled())FullDex::levelFrame=frames; }
+extern "C" void FullDexLevelPanel(){ FullDex::levelFrame=frames; }
 extern "C" void FullDexRegistration(){ FullDex::show(FullDex::Registration); }
 extern "C" void FullDexArena(){
-    if(!FullDex::enabled())return;
     // Battle_Main and the menu tasks can run in either order.
     if(FullDex::stamp!=frames) FullDex::show(FullDex::Arena);
 }
 extern "C" void FullDexBattleIntro(){
-    if(!FullDex::enabled())return;
     FullDex::FullDexEliteState(-1);
     FullDex::gymState=-1;
     FullDexArena();
     FullDex::introStart=frames;
 }
 extern "C" bool FullDexFieldActive(){
-    return FullDex::enabled() && FullDex::stamp==frames && FullDex::scene==FullDex::Field;
+    return FullDex::stamp==frames && FullDex::scene==FullDex::Field;
 }
 extern "C" int FullDexStarter(){
-    if (!FullDex::enabled() || !SingleLayout() || displayMode==2) return 0;
+    if (!SingleLayout() || displayMode==2) return 0;
     FullDex::show(FullDex::Starter);
     return 1;
 }
@@ -664,7 +657,6 @@ extern "C" void SSLayout(int app,int cursor){
 }
 #endif
 extern "C" int FullDexField(){
-    if (!FullDex::enabled()) return 0;
 #ifdef PSPOKE_SOULSILVER
     if (!soulSilverWide || (FullDex::stamp==frames && FullDex::scene!=FullDex::Field)) return 0;
 #endif
@@ -683,13 +675,11 @@ extern "C" void FullDexBattle(int kind,int cursor){
 }
 
 extern "C" void FullDexSlice(int height, int offset){
-    if(!FullDex::enabled())return;
     FullDex::sliceHeight=height;
     FullDex::sliceOffset=offset;
 }
 
 extern "C" void FullDexWindowRows(int engine,int window,const short *left,const short *right){
-    if(!FullDex::enabled())return;
     if ((unsigned)engine>1 || (unsigned)window>1) return;
     auto &rows=FullDex::windows[engine][window];
     rows.active=left && right;
@@ -700,7 +690,6 @@ extern "C" void FullDexWindowRows(int engine,int window,const short *left,const 
 }
 
 extern "C" void FullDexBands(int engine,const unsigned char *mask,int inside){
-    if(!FullDex::enabled())return;
     auto &rows=FullDex::windows[engine][0];
     rows.active=mask!=nullptr;
     if(mask) for(int y=0;y<192;++y){

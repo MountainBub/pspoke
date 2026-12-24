@@ -26,35 +26,24 @@ qol_header
 step qol-rebuild  bash -c "cd '$T/native-audio-app/overlays' && python3 rebuild_obj.py text.c applications/bag/main.c game_options.c item.c overlay006/repel_step_update.c pokemon.c move_table.c applications/pokemon_summary_screen/main.c battle_sub_menus/battle_party.c"
 log "Linking Platinum EBOOT (DEV=$DEV)"
 R="$T/native-stack-render"; A="$T/native-audio-app"
-# FullDex is included in every Platinum EBOOT and enabled by pspoke.cfg.
+# Both release and developer builds use the FullDex runtime.
 O="$A/overlays"
-variant=fulldex
 render_flags=("RENDER_EXTRA=${RENDER_EXTRA:-} -DPSPOKE_FULLDEX")
-app_flags=("EXTRA_CFLAGS=${EXTRA_CFLAGS:-} -DPSPOKE_FULLDEX")
+app_flags=("EXTRA_CFLAGS=${EXTRA_CFLAGS:-} -DPSPOKE_FULLDEX"
+           "G2D_OBJS=fulldex_Animation.o fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o")
+title="FullDex Platinum v$(cat "$ROOT/VERSION")"
 step fulldex-g2d python3 "$ROOT/scripts/fulldex-g2d.py" "$T"
-app_flags+=("G2D_OBJS=fulldex_Animation.o fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o")
-folder=NativePlatinum
-title="Platinum (pspoke)"
-# Restore every file touched by the previous layout before applying another.
-# Source names in the overlay build use "__" in place of "/".
-if [ "$variant" != platinum ] || done_ wide || done_ fulldex; then
-  mkdir -p "$O/standard"
-  files=()
-  # FullDex covers both files modified by older widescreen builds.
-  while read -r file; do
-    [ -f "$O/standard/$file" ] || cp "$O/source/$file" "$O/standard/"
-    cp "$O/standard/$file" "$O/source/"
-    files+=("${file//__//}")
-  done < <(sed -n 's|^+++ b/||p' "$ROOT/patches/platinum/fulldex.patch" | sort -u)
-  if [ "$variant" = fulldex ]; then
-    mark fulldex
-    step layout-patch patch -d "$O/source" -p1 -i "$ROOT/patches/platinum/fulldex.patch"
-  fi
-  sed "s|@PSPDEV@|$PSPDEV|g" "$ROOT/port/native-audio-app/overlays/rebuild_obj.py" > "$O/rebuild_obj.py"
-  step layout-rebuild python3 "$O/rebuild_obj.py" "${files[@]}"
-  rm -f "$WORK/.stamp-wide"
-  if [ "$variant" != fulldex ]; then rm -f "$WORK/.stamp-fulldex"; fi
-fi
+# Apply once per build from the unmodified, generated overlay sources.
+mkdir -p "$O/standard"
+files=()
+while read -r file; do
+  [ -f "$O/standard/$file" ] || cp "$O/source/$file" "$O/standard/"
+  cp "$O/standard/$file" "$O/source/"
+  files+=("${file//__//}")
+done < <(sed -n 's|^+++ b/||p' "$ROOT/patches/platinum/fulldex.patch" | sort -u)
+step layout-patch patch -d "$O/source" -p1 -i "$ROOT/patches/platinum/fulldex.patch"
+sed "s|@PSPDEV@|$PSPDEV|g" "$ROOT/port/native-audio-app/overlays/rebuild_obj.py" > "$O/rebuild_obj.py"
+step layout-rebuild python3 "$O/rebuild_obj.py" "${files[@]}"
 cp -f "$T/native-render-opt/native_gpu.o" "$T/native-render-opt/GPU2D_Soft.o" "$R/"
 rm -f "$R"/{render-gu2d,g3_backend,frontend,g3_handler}.o "$R/libnative-render-gu2d.a"
 step plat-renderer make -C "$R" DEV="$DEV" "${render_flags[@]}"
@@ -64,6 +53,9 @@ cp -f "$ROOT/port/native-audio-app/overlays/overlay.c" "$A/overlays/"
 cp -f "$ROOT/port/native-audio-app/services/"romfs.c "$A/services/"
 rm -f "$A"/{frame,gameprof,input,main,memprobe,overlay,romfs}.o "$A/EBOOT.PBP" "$A/native-app.elf" "$A/PARAM.SFO"
 step plat-app      make -C "$A" PSP_EBOOT_TITLE="$title" "${app_flags[@]}" DEV="$DEV" $(art_args platinum "$A")
-OUT=$(dist_dir platinum "$DEV" "$folder"); mkdir -p "$OUT"; cp -f "$A/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-nearest}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
-python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-$variant.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-$variant.json)"
+OUT=$(dist_dir platinum "$DEV" NativePlatinum)
+mkdir -p "$OUT"
+cp -f "$A/EBOOT.PBP" "$OUT/EBOOT.PBP"
+printf 'display=%s\nlayout=%s\nadhoc=on\npokemon_animations=on\n' "${PSPOKE_DISPLAY:-area}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
+python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-platinum.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-platinum.json)"
 log "Done: $OUT/EBOOT.PBP"

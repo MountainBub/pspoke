@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include "../../shared/config.h"
 /* printf goes nowhere on a real PSP; the card log is the only evidence there. */
 extern void PSPNativeMemLog(const char*fmt,...);
 struct Range {unsigned char *data,*dataEnd,*bss,*bssEnd,*sinit,*sinitEnd;};
@@ -12,10 +11,8 @@ struct Range {unsigned char *data,*dataEnd,*bss,*bssEnd,*sinit,*sinitEnd;};
 #define COUNT (sizeof(ranges)/sizeof(ranges[0]))
 static unsigned char *initialData[COUNT],state[COUNT];
 static BOOL initialized;
-static int fullDexMode;
 BOOL PSPNativeOverlay_Init(void){
  if(initialized)return TRUE;
- fullDexMode=PSPokeLoadConfig(0).wideField;
  for(unsigned i=0;i<COUNT;i++){
   size_t n=ranges[i].dataEnd-ranges[i].data;
   if(n){initialData[i]=malloc(n);if(!initialData[i]){for(unsigned j=0;j<i;j++){free(initialData[j]);initialData[j]=NULL;}return FALSE;}memcpy(initialData[i],ranges[i].data,n);}
@@ -34,10 +31,8 @@ BOOL FS_LoadOverlayImage(FSOverlayInfo *o){
  unsigned i=o->header.id;if(state[i])return FALSE;
  /* These SDK-owned module libraries have not yet received native reset sections. */
  if(i==4||i==18||i==60||i==66){PSPNativeMemLog("[OVERLAY] unsupported library lifetime for module %u",i);return FALSE;}
-#ifdef PSP_NATIVE_DEV
+#if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
  PSPNativeMemLog("[OVERLAY] load id=%u",i);
-#else
- if(!fullDexMode)PSPNativeMemLog("[OVERLAY] load id=%u",i);
 #endif
  struct Range*r=&ranges[i];memset(r->bss,0,r->bssEnd-r->bss);if(r->dataEnd!=r->data)memcpy(r->data,initialData[i],r->dataEnd-r->data);state[i]=1;return TRUE;
 }

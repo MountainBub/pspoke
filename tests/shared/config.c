@@ -3,7 +3,13 @@
 
 int main(void) {
     assert(PSPokeReadConfig(NULL, 1).single);
-    assert(!PSPokeReadConfig(NULL, 0).single);
+    PSPokeConfig defaults = PSPokeReadConfig(NULL, 0);
+#ifdef PSPOKE_FULLDEX
+    assert(defaults.single && defaults.wideField);
+    assert(defaults.display == 4);
+#else
+    assert(!defaults.single);
+#endif
     FILE *f = tmpfile();
     assert(f);
     fputs("layout=fulldex\r\ndisplay=area\naudio=sas\nadhoc=off\nsharpness=47\n", f);

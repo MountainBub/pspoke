@@ -65,21 +65,20 @@ enum{MAIN_X=0,MAIN_Y=0,MAIN_W=363,MAIN_H=272,SUB_X=363,SUB_Y=92,SUB_W=117,SUB_H=
    1 bilinear: same size, linear sampling, even and smooth but softer;
    2 integer: main panel at exactly 1:1 (256x192) centred in its slot, perfectly crisp, small. */
 static int displayMode;
-static bool fullDexEnabled;
 /* layout=single in pspoke.cfg starts in the one-screen layout (issue #18); SELECT+TRIANGLE switches at run time. */
 #ifdef PSPOKE_FULLDEX
 static int fieldSharpness=35; // percent nearest sample in the bilinear field pass
 #ifdef PSPOKE_SOULSILVER
 static bool singleDefault, soulSilverWide;
 #else
-static bool singleDefault;
+static bool singleDefault=true;
 #endif
 #else
 static bool singleDefault;
 #endif
 #ifdef PSPOKE_FULLDEX
 static bool pokemonAnimations=true;
-extern "C" int FullDexPokemonAnimations(void){return fullDexEnabled && pokemonAnimations;}
+extern "C" int FullDexPokemonAnimations(void){return pokemonAnimations;}
 static bool namingActive, firmwareKeyboard, firstKeyboardFrame, softwareKeyboard;
 static unsigned keyboardFrames, keyboardGE, keyboardLast, keyboardPeak;
 static unsigned long long keyboardElapsed;
@@ -88,9 +87,8 @@ static void PSPKeyboardTrace(const char *event){ PSPNativeMemLog("[KEYBOARD] %s"
 #else
 extern "C" void PSPKeyboardTrace(const char *);
 #endif
-extern "C" int FullDexFirmwareKeyboard(){return fullDexEnabled && firmwareKeyboard;}
+extern "C" int FullDexFirmwareKeyboard(){return firmwareKeyboard;}
 extern "C" void FullDexNaming(int active){
- if(!fullDexEnabled)return;
  if(active && !namingActive){
   keyboardFrames=keyboardGE=keyboardLast=keyboardPeak=0;
   keyboardElapsed=0;
@@ -115,15 +113,10 @@ static void ReadDisplayConfig(){
  soulSilverWide=cfg.wideField;
 #endif
 #ifdef PSPOKE_FULLDEX
- fullDexEnabled=cfg.wideField;
  pokemonAnimations=cfg.animations;
  firmwareKeyboard=cfg.keyboard==1;
  softwareKeyboard=cfg.keyboard==2;
  fieldSharpness=cfg.sharpness;
- if(!fullDexEnabled){
-  if(displayMode==3)displayMode=0;
-  if(displayMode==4)displayMode=1;
- }
 #else
  // Only the FullDex scene adapter supplies a wider field texture.
  if(displayMode==3)displayMode=0;
@@ -131,9 +124,6 @@ static void ReadDisplayConfig(){
 #endif
  printf("[GU2D] display mode %d layout %s\n",displayMode,singleDefault?"single":"dual");
 }
-#ifdef PSPOKE_FULLDEX
-extern "C" int PSPNativeFullDexEnabled(void){return fullDexEnabled;}
-#endif
 static bool SingleLayout(){
  return singleDefault ^ ((PSPNativeInputLayoutToggles() & 1) != 0);
 }
@@ -183,14 +173,14 @@ static bool BattleSpriteScene();
 #include "weather-sprites.h"
 static WeatherSprites::Registry weatherSprites;
 static WeatherSprites::Background weatherBackground;
-extern "C" void FullDexWeatherBackgroundBegin(const void *effect,unsigned resource){if(fullDexEnabled)weatherBackground.begin(effect,resource);}
-extern "C" void FullDexWeatherBackgroundEnd(const void *effect){if(fullDexEnabled)weatherBackground.end(effect);}
-extern "C" void FullDexWeatherBackgroundClear(){if(fullDexEnabled)weatherBackground.clear();}
-extern "C" void FullDexWeatherSprites(int active){if(fullDexEnabled)weatherSprites.recording=active!=0;}
-extern "C" void FullDexWeatherAnchor(int x){if(fullDexEnabled)weatherSprites.anchor=x;}
-extern "C" void FullDexWeatherObject(unsigned index){if(fullDexEnabled)weatherSprites.mark(index);}
-extern "C" void FullDexWeatherTransfer(){if(fullDexEnabled)weatherSprites.publish();}
-extern "C" void FullDexWeatherClear(){if(fullDexEnabled)weatherSprites.clear();}
+extern "C" void FullDexWeatherBackgroundBegin(const void *effect,unsigned resource){weatherBackground.begin(effect,resource);}
+extern "C" void FullDexWeatherBackgroundEnd(const void *effect){weatherBackground.end(effect);}
+extern "C" void FullDexWeatherBackgroundClear(){weatherBackground.clear();}
+extern "C" void FullDexWeatherSprites(int active){weatherSprites.recording=active!=0;}
+extern "C" void FullDexWeatherAnchor(int x){weatherSprites.anchor=x;}
+extern "C" void FullDexWeatherObject(unsigned index){weatherSprites.mark(index);}
+extern "C" void FullDexWeatherTransfer(){weatherSprites.publish();}
+extern "C" void FullDexWeatherClear(){weatherSprites.clear();}
 #endif
 static constexpr u32 VRAM_ENGINE[2]={0x158000,0x188000};   // 256x192x4 each, stride 256
 
@@ -1519,12 +1509,12 @@ extern "C" int PSPNativeRenderBegin(){
 #ifdef PSPOKE_FULLDEX
  // RenderBegin precedes the game callbacks. Use the previous battle frame
  // to reserve overscan, and always sample the centre if the scene changes.
- battleWide3D=fullDexEnabled && SingleLayout() && displayMode!=2 && FullDex::stamp+1==frames &&
+ battleWide3D=SingleLayout() && displayMode!=2 && FullDex::stamp+1==frames &&
     (FullDex::scene==FullDex::Arena || FullDex::scene==FullDex::First ||
      FullDex::scene==FullDex::Commands || FullDex::scene==FullDex::Moves);
  // Reuse the battle colour/depth layout. The field camera already
  // accounts for widescreen, so keep its full projection across 384 columns.
- fieldWide3D=fullDexEnabled && SingleLayout() && displayMode!=2 && FullDex::stamp+1==frames &&
+ fieldWide3D=SingleLayout() && displayMode!=2 && FullDex::stamp+1==frames &&
     (FullDex::scene==FullDex::Field || FullDex::scene==FullDex::Starter);
  sceneStride=(battleWide3D || fieldWide3D)?384:256;
  // Use the DS-density widescreen grid for bilinear enlargement. This
@@ -1853,7 +1843,11 @@ static int Present(bool waitForVblank){
  // present both panels
  sceGuDrawBufferList(GU_PSM_8888,(void*)(uintptr_t)displayOffset,512);
  sceGuOffset(2048-240,2048-136);sceGuViewport(2048,2048,480,272);sceGuScissor(0,0,480,272);sceGuDisable(GU_DEPTH_TEST);sceGuDisable(GU_CULL_FACE);sceGuDisable(GU_BLEND);sceGuDisable(GU_ALPHA_TEST);sceGuDisable(GU_STENCIL_TEST);
- sceGuClearColor(fullDexEnabled ? 0xff000000 : 0xff101010);
+#ifdef PSPOKE_FULLDEX
+ sceGuClearColor(0xff000000); // match the black bars to the end of a fade
+#else
+ sceGuClearColor(0xff101010);
+#endif
  sceGuClear(GU_COLOR_BUFFER_BIT);sceGuEnable(GU_TEXTURE_2D);sceGuTexMode(GU_PSM_8888,0,0,0);sceGuTexFunc(GU_TFX_REPLACE,GU_TCC_RGBA);sceGuTexWrap(GU_CLAMP,GU_CLAMP);
  /* Layout (user request): big crisp main screen on the left, small touch screen on
     the right. Main is upscaled with nearest (user prefers crisp pixels); the touch

@@ -4,7 +4,7 @@ Use two WLAN-capable PSPs with the same build and matching ad hoc channel settin
 
 ## Installation
 
-1. Back up your saves. Copy FullDexAdHoc to PSP/GAME/ on each Memory Stick alongside your regular installation.
+1. Back up your saves. Copy `dist/platinum/NativePlatinum` to `PSP/GAME/` on each Memory Stick.
 2. Put your own US Rev 1 game dump named Platinum.nds beside EBOOT.PBP on each device. Start fresh or add disposable copies of two different trainers' Platinum.native.sav files. Keep the originals separate.
 3. Local multiplayer is enabled by default. Set `adhoc=off` in `pspoke.cfg` to disable it. Restart after editing the file. You can turn WLAN on during play and retry without restarting.
 4. Try a single battle first. At the Pokémon Center's upstairs local communication counter, select the same activity. Have one trainer lead and the other join. Keep both systems awake. Avoid trading anything valuable. Full battles, trade saves and recovery after a disconnect still need validation.

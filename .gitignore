@@ -38,4 +38,8 @@ htmlcov/
 # Your own XMB icon/background art (see art/README.md); not committed.
 art/*
 !art/README.md
-# Save-game fixtures are local-only; see tests/README.md.
+# Test fixtures are synthetic saves made in the emulator (no ROM data); see tests/README.md.
+!tests/fixtures/**/*.sav
+
+# Local editor settings
+.idea/

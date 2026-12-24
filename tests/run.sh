@@ -67,10 +67,6 @@ ss_case(){ local name=$1 fx=$2 in=$3 extra=$4; shift 4; want "$name" || return 0
 ss_group_wanted(){ for n in "$@"; do want "$n" && return 0; done; return 1; }
 
 ss_tests(){
-  local fixture
-  for fixture in diag-azalea-saved diag-mahogany-gym-pryce diag-radio-takeover route31-west violet-center-postrod; do
-    [ -f "$ROOT/tests/fixtures/soulsilver/$fixture.sav" ] || die "missing local SoulSilver test fixture $fixture.sav (see tests/README.md)"
-  done
   mkdir -p "$P/runs/fixtures"; cp -f "$ROOT"/tests/fixtures/soulsilver/*.sav "$P/runs/fixtures/"
   cp -f "$ROOT/port/soulsilver-native-core/nitromain-perf/run_probe.py" "$P/"   # staged copy may predate fixes
   ss_build default

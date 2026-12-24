@@ -1,22 +1,21 @@
 # pspoke.cfg reference
 
-This guide covers Platinum settings. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/NativePlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
+This guide covers all eight settings in **FullDex Platinum v0.1.0**. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/NativePlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
 
 Quit the game, edit the file in a plain text editor, save it and relaunch the game. Use lowercase, one `key=value` per line, without spaces, quotes or trailing comments. Keep each key only once. Back up your file before installing an update that includes a new copy.
 
-## Switch FullDex on or off
+## Restore the release settings
 
-Set `layout=fulldex` to enable FullDex, `layout=dual` to show both DS screens, or `layout=single` to show one
-original screen at a time.
+The default Platinum build writes these four settings.
 
 ```ini
+display=area
 layout=fulldex
+adhoc=on
+pokemon_animations=on
 ```
 
-A fresh `./build.sh platinum` writes `layout=fulldex` by default. Pass `--layout dual` or `--layout single`
-to select another starting view.
-Local wireless play defaults to on even if the configuration file is missing. The defaults below describe what
-the game does **when a line is missing**.
+A fresh build with `./build.sh platinum` normally writes `display=area` and `layout=fulldex`. Local wireless play defaults to on even if the configuration file is missing. The defaults below describe what the game does **when a line is missing**.
 
 ## Screen and filtering
 
@@ -24,9 +23,9 @@ the game does **when a line is missing**.
 
 | Value | What you see |
 | --- | --- |
-| `nearest` (default) | Sharp pixel edges. Scaling to the PSP screen gives some rows and columns more space than others. |
+| `nearest` | Sharp pixel edges. Scaling to the PSP screen gives some rows and columns more space than others. |
 | `bilinear` | Smooths uneven pixel edges by blending neighboring pixels. Adjust overworld detail with `sharpness`. |
-| `area` | FullDex uses pixel coverage to scale supported overworld scenes and bilinear filtering for menus. |
+| `area` | FullDex uses pixel coverage to scale supported overworld scenes and bilinear filtering for menus. This is the default for both games. |
 | `integer` | Centers a 256×192 DS image at one PSP pixel per DS pixel. Disables FullDex widescreen composition. |
 | `dswide` | Centers the FullDex widescreen view in a smaller 340×192 region. Use it to compare the original pixel scale while keeping the wider field of view. |
 
@@ -44,15 +43,13 @@ FullDex accepts a whole number from **0 to 100**. The default is **35**. This co
 
 | Value | Starting view |
 | --- | --- |
-| `fulldex` | Enables FullDex and starts in single-screen mode with scene-specific layouts. The intro still shows both screens. |
-| `single` | Shows one original DS screen at a time; FullDex is off. |
-| `dual` | Shows both DS screens together, one large and one small; FullDex is off. |
+| `fulldex` | Recommended for FullDex. Starts in single-screen mode with the build’s scene-specific widescreen layouts. The intro still shows both screens. |
+| `single` | Shows one DS screen at a time. In FullDex this selects the same starting layout as `fulldex`. |
+| `dual` | Shows both DS screens together, one large and one small. |
 
 Older files with `layout=wide` now use the FullDex single-screen layout. Replace that line with `layout=fulldex` and remove any `ui=original` line. FullDex handles screen proportions automatically.
 
-Without a layout line, FullDex is off and both screens are shown. Change this line between `dual` and `fulldex` to
-enable or disable FullDex without rebuilding. In FullDex, **Select + L** switches screens and
-**Select + Triangle** toggles dual view during play.
+Both games default to `fulldex` when the layout line is missing. Changing this line cannot install another build’s features. In FullDex, **Select + L** switches screens and **Select + Triangle** toggles dual view during play.
 
 ## Audio and text entry
 
@@ -106,6 +103,6 @@ For the two test modes, use separate game folders, different MAC addresses, netw
 
 ## Other builds
 
-SoulSilver shares the display filters and audio settings. Local builds default to `fulldex`; pass `--layout dual` or set `layout=dual` for the standard two-screen view. The SoulSilver v1.0.70 ZIP uses `display=area` and `layout=fulldex`. Use `layout=single` for a single original view or `layout=fulldex` for the experimental widescreen field camera, menu layouts and battle controls. Integer scaling disables the wider camera. Select + L changes screens. Select + Triangle toggles the dual view. Platinum-specific animation options do not port those animations to SoulSilver. Enabling ad hoc does not unlock missing SoulSilver multiplayer applications.
+SoulSilver shares the display filters and audio settings. SoulSilver defaults to `display=area` and `layout=fulldex`. Use `layout=single` for a single original view or `layout=fulldex` for the experimental widescreen field camera, menu layouts and battle controls. Integer scaling disables the wider camera. Select + L changes screens. Select + Triangle toggles the dual view. Platinum-specific animation options do not port those animations to SoulSilver. Enabling ad hoc does not unlock missing SoulSilver multiplayer applications.
 
-The build script accepts `nearest`, `bilinear` and `integer` for `--display`. Set `area` or `dswide` in the configuration file.
+All five display modes are available through `--display` or the configuration file.
