@@ -18,6 +18,12 @@ an alternative.
 
 > **Beta.** PSpoke MountainBub Fork is still in beta: expect bugs, and keep backups of your saves. Bug reports and
 > contributions are very welcome; see [Bug reports and contributing](#bug-reports-and-contributing).
+>
+> **Save compatibility.** Save files produced by the original PSpoke branch are **not** compatible with this fork:
+> that branch stores extra PC-only bytes, so its save files are not in the Nintendo DS format. This fork uses the
+> exact Nintendo DS layout instead: `Platinum.native.sav` and `SoulSilver.native.sav` are raw 512 KiB
+> (524,288-byte) saves, like a DS cartridge or emulator save. Renaming an original-branch save does not convert it.
+> Back up all saves before experimenting.
 
 > **Bring your own ROM.** The current source tree contains no ROM dumps, game media, save files or prebuilt EBOOTs.
 > Earlier commits inherited from the original project include synthetic test-save fixtures, not real player saves.
@@ -120,97 +126,6 @@ Each package includes its version and checksums for the EBOOT and configuration.
 `bash scripts/publish-version.sh <built-game-folder>` for Platinum, or append `soulsilver` for a
 NativeSoulSilver package. Published versions are never overwritten.
 
-## Shared PSP support
-
-FullDex Platinum and SoulSilver share the renderer, mixer, configuration reader,
-ROM read retries, save creation and ad hoc transport. Each game keeps its own
-camera, screen effects and game logic. SoulSilver uses a separate wireless group.
-Its missing multiplayer applications remain disabled.
-
-SoulSilver builds in this fork include experimental FullDex layout support, enabled by default. Pass
-`--layout dual` to build with the standard two-screen view, or set `layout=dual` in `NativeSoulSilver/pspoke.cfg`.
-In FullDex, Select + L toggles touch mode, Circle taps, and R remains the game's R button. Select + Triangle
-switches between dual and single views. The
-[upstream SoulSilver rules](https://github.com/guilhermeG23/pokemon-fulldex/blob/6ced2c1/frontend/main.cpp)
-supply the X menu, Bag, PC, map and phone crops. Battle buttons share the
-Gen 4 strip. The Pokédex, trainer card and summary use side-by-side screens.
-Set `layout=dual` to restore the original layout. This is a partial adaptation.
-The Pokédex cover and phone calls lack separate page detection.
-
-For each new interaction build, increment `VERSION` before publishing. Use patch increments for fixes, minor
-increments for features and major increments for breaking changes.
-
-## FullDex Platinum for PSP (experimental)
-
-```sh
-./build.sh platinum --rom "/path/to/Platinum.nds"
-scripts/install.sh platinum "/Volumes/<memory stick>" "/path/to/Platinum.nds"
-```
-
-Plain `./build.sh platinum` defaults to `layout=fulldex`. Pass `--layout dual` or `--layout single` to choose
-another starting layout; the build records the selection in `pspoke.cfg`. The build and install scripts use
-`dist/platinum/NativePlatinum` and the
-`PSP/GAME/NativePlatinum` folder, so the mode can be changed without moving the ROM or save.
-If the save is missing, Platinum creates a blank 512 KiB save on startup.
-Use the in-game Save command to record progress.
-To continue an existing native Platinum game, back up its `Platinum.native.sav`
-and copy it into the new folder before starting.
-
-This native PSP adaptation uses the Platinum scene rules and battle crops from
-[guilhermeG23/pokemon-fulldex at commit 6ced2c1](https://github.com/guilhermeG23/pokemon-fulldex/tree/6ced2c1b25eed25639626a2f1dd64c5a5f446edd/frontend),
-a fork of the [FullDex project at mamesj/fulldex](https://github.com/mamesj/fulldex). The adapted source is under
-GPLv3. Game callbacks identify the current scene. The PSP graphics engine assembles the view from the original
-screen textures.
-
-- The overworld and starter camera use the PSP aspect ratio. Original map streaming
-  limits can cause objects to appear late at the sides. Smooth vertex shading
-  keeps lighting continuous across the two triangles of each surface.
-- On normal field frames the 3D scene fills the screen while the 2D interface
-  keeps its proportions. The X menu stays on the right throughout brightness fades. Special
-  window effects can temporarily use the combined image.
-- In FullDex mode, Rowan's touch prompts appear beside the dialogue. Press Circle for Yes or the
-  Poké Ball, and Cross for No.
-- In FullDex mode, use the D-pad and Circle to choose commands and moves beside the
-  message box. The health boxes move to the screen edges and button labels
-  keep their proportions. Cross cancels. Target selection, battle Bag and party screens
-  use the touch panel. The Pokédex, Trainer Card and PC show both pages together.
-- In FullDex mode, L and R work as the DS shoulder buttons, including in manual touch mode.
-  Press Select + L to focus the secondary (touch) screen and toggle stylus mode.
-  Aim with the analog stick; press Circle (the PSP A button) to make a stylus tap
-  at the pointer. Press Select + L again to return focus to the main screen.
-  Select + Triangle toggles dual view. Use Home to quit.
-- FullDex keeps Platinum’s keyboard at its original proportions with PSP control
-  guides on either side in fullscreen mode. Move with the D-pad, press Circle
-  to enter a character and Cross to delete. Select cycles through the letter
-  and symbol pages. Start moves to OK, then Circle confirms. The original
-  character limit applies to each type of name. If the naming screen causes
-  trouble on your PSP, add `keyboard=psp` to `pspoke.cfg` and restart.
-  Use `keyboard=software` to keep the game keyboard with CPU rendering.
-  Remove the keyboard setting to restore automatic hardware acceleration.
-- For faster offline battles, set Battle Scene to Off in the game and
-  set `pokemon_animations=off` in FullDex’s `pspoke.cfg` beside EBOOT.PBP.
-  Restart the game after editing the file. This skips Pokémon sprite motion
-  and its wait on entry, switches and capture breakouts. Cries still play.
-  Use `pokemon_animations=on` (default) to restore normal behavior.
-- Platinum builds enable FullDex by default. Use `--layout dual` at build time or set `layout=dual` in
-  `pspoke.cfg` beside the EBOOT to use the standard two-screen view. The shared build
-  defaults to `display=nearest`; choose `display=bilinear` to smooth the fractional scale from 192 to 272 rows.
-  In fullscreen bilinear mode, `sharpness=35` is the default percentage of
-  nearest-neighbor detail blended into the overworld. Set it from 0 to 100.
-  Zero restores pure bilinear filtering. Menus keep their usual filtering.
-  Use `display=area` for experimental fullscreen overworld scaling by pixel
-  coverage. It ignores `sharpness` and keeps bilinear filtering for menus.
-  Change it to `display=nearest` for sharper edges with uneven pixel sizes.
-  Restart the game after editing. For exact 1:1 pixels, `display=integer`
-  uses a smaller 256×192 panel and disables the FullDex composition.
-
-This target covers US Rev 1 Platinum. Most 4:3 screens have plain side margins.
-Battle transitions draw the wide background maps, moving sprites and 3D
-grass across the margins. The starter dialogue and
-pointer keep their original proportions over the widescreen scene.
-The FullDex multi-game launcher,
-60 fps interpolation and achievements are not included.
-
 ## Quality of Life changes
 
 Both games get a few small changes. They are all on by default, and each can be turned off with a build flag
@@ -269,8 +184,10 @@ the PSP display, one large and one small:
 - **L + R + SELECT** quits the game back to the PSP menu. If the game is saving, it waits until the save has
   finished (about two seconds after the last write) before quitting.
 
-**Saves:** `Platinum.native.sav` / `SoulSilver.native.sav` are normal 512 KB DS saves. You can bring over a save from a DS emulator or
-cartridge dump by renaming it (it must be exactly 524,288 bytes). Back it up before experimenting.
+**Saves:** `Platinum.native.sav` / `SoulSilver.native.sav` are exact Nintendo DS save files: raw 512 KiB
+(524,288 bytes), with no extra PC-only metadata. You can bring over a save from a DS emulator or cartridge dump by
+renaming it. Saves produced by the original PSpoke PC branch are not compatible and must not be renamed or copied
+without first converting them to the exact DS format. Back them up before experimenting.
 
 ## Developer builds
 
