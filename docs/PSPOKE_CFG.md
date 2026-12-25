@@ -1,6 +1,6 @@
 # pspoke.cfg reference
 
-This guide covers all eight settings in **FullDex Platinum v0.1.0**. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/NativePlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
+This guide covers all eight settings in **FullDex Platinum v0.1.0-beta**. Keep `pspoke.cfg` beside `EBOOT.PBP`, usually in `PSP/GAME/NativePlatinum/`. PPSSPP uses the same folder inside its virtual Memory Stick.
 
 Quit the game, edit the file in a plain text editor, save it and relaunch the game. Use lowercase, one `key=value` per line, without spaces, quotes or trailing comments. Keep each key only once. Back up your file before installing an update that includes a new copy.
 

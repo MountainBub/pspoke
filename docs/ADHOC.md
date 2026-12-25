@@ -18,7 +18,7 @@ Copy RadioTest into PSP/GAME/ on both consoles. Create an empty host.txt beside 
 
 Run `bash tests/platinum/adhoc/build.sh` after preparing the Platinum build tree with the PSP SDK on PATH. The probe checks player IDs, lengths and sequence order in both directions. Normal PSP mode uses PDP port 27845 in group PLATINUM. For two PPSSPP instances on one machine only, use separate folders and MACs, adhoc=local1 and adhoc=local2 respectively, networking enabled, server address 127.0.0.1 and the built-in server enabled only on the first instance. These test modes use separate ports and broadcast routing to work around loopback addressing. They cannot validate hardware unicast.
 
-## Trading in v0.1.0
+## Trading in v0.1.0-beta
 
 Use the same build on both PSPs. Keep backups and use disposable save copies until both consoles have completed a trade and reloaded the result. The normal animation displays both DS screens side by side. Each console writes its latest cutscene progress to trade.log beside the EBOOT. If either console stops, keep both logs before trying another trade.
 

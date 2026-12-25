@@ -7,7 +7,7 @@ version numbering; report fork-specific bugs to this fork's issue tracker, not u
 
 [Experimental local PSP multiplayer and radio test](docs/ADHOC.md)
 
-![Status: beta](https://img.shields.io/badge/status-beta-yellow) ![Platform: PSP](https://img.shields.io/badge/platform-PSP-blue) ![Fork version: 0.1.0](https://img.shields.io/badge/fork%20version-0.1.0-blue) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+![Status: beta](https://img.shields.io/badge/status-beta-yellow) ![Platform: PSP](https://img.shields.io/badge/platform-PSP-blue) ![Fork version: 0.1.0-beta](https://img.shields.io/badge/fork%20version-0.1.0--beta-blue) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
 Pokémon Platinum and SoulSilver running **natively on a PSP**. The game is compiled into a real PSP program
 (it is not an emulator), so it runs at close to full speed on real hardware (tested on a PSP-3001).
@@ -120,7 +120,7 @@ Options:
 
 ## Fork version and packages
 
-This fork starts at **v0.1.0**, as recorded in `VERSION`. Its version numbering is independent of upstream pspoke
+This fork starts at **v0.1.0-beta**, as recorded in `VERSION`. Its version numbering is independent of upstream pspoke
 releases. Versioned packages live in `dist/releases/`; the `LATEST` file identifies the newest package version.
 Each package includes its version and checksums for the EBOOT and configuration. Run
 `bash scripts/publish-version.sh <built-game-folder>` for Platinum, or append `soulsilver` for a

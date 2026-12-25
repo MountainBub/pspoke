@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(cat VERSION)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta)?$ ]] || { echo "Invalid VERSION" >&2; exit 1; }
 source_dir=${1:?Pass the built game directory}
 [[ -f "$source_dir/EBOOT.PBP" ]] || { echo "Missing EBOOT.PBP" >&2; exit 1; }
 [[ -f "$source_dir/pspoke.cfg" ]] || { echo "Missing pspoke.cfg" >&2; exit 1; }
