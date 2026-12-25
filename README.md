@@ -1,11 +1,11 @@
-# PSpoke MountainBub Fork
+# pspoke MountainBub Fork
 
 An unofficial fork of [pspoke](https://github.com/IbrahimIrfan/pspoke), maintained independently. It uses its own
 version numbering; report fork-specific bugs to this fork's issue tracker, not upstream.
 
 [Configuration guide for `pspoke.cfg`](docs/PSPOKE_CFG.md)
 
-[Experimental local PSP multiplayer and radio test](docs/ADHOC.md)
+[Experimental local PSP multiplayer and radio test](#local-wireless-ad-hoc)
 
 ![Status: beta](https://img.shields.io/badge/status-beta-yellow) ![Platform: PSP](https://img.shields.io/badge/platform-PSP-blue) ![Fork version: 0.1.0-beta](https://img.shields.io/badge/fork%20version-0.1.0--beta-blue) [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
 
@@ -14,12 +14,12 @@ Pokémon Platinum and SoulSilver running **natively on a PSP**. The game is comp
 
 The focus of this fork is bringing the FullDex experience to PSP, especially for Platinum. FullDex is the
 recommended layout and is selected by default for both games. Use `--layout dual` or `--layout single` to choose
-an alternative.
+another starting view.
 
-> **Beta.** PSpoke MountainBub Fork is still in beta: expect bugs, and keep backups of your saves. Bug reports and
+> **Beta.** pspoke MountainBub Fork is still in beta: expect bugs, and keep backups of your saves. Bug reports and
 > contributions are very welcome; see [Bug reports and contributing](#bug-reports-and-contributing).
 >
-> **Save compatibility.** Save files produced by the original PSpoke branch are **not** compatible with this fork:
+> **Save compatibility.** Save files produced by the original pspoke branch are **not** compatible with this fork:
 > that branch stores extra PC-only bytes, so its save files are not in the Nintendo DS format. This fork uses the
 > exact Nintendo DS layout instead: `Platinum.native.sav` and `SoulSilver.native.sav` are raw 512 KiB
 > (524,288-byte) saves, like a DS cartridge or emulator save. Renaming an original-branch save does not convert it.
@@ -33,12 +33,12 @@ an alternative.
 > This fork is not associated with or endorsed by the original pspoke maintainer, Nintendo, Game Freak, Creatures or
 > The Pokémon Company. Please don't ask for or post links to ROMs or prebuilt builds in issues.
 
-> **No warranty.** PSpoke MountainBub Fork is provided as is, without warranty of any kind. Use it at your own risk:
+> **No warranty.** pspoke MountainBub Fork is provided as is, without warranty of any kind. Use it at your own risk:
 > the author is not liable for anything that happens to your PSP, memory stick, saves or computer, and building it
 > yourself is your responsibility. It is your responsibility to comply with the laws that apply to you, including
 > only using a dump of a game you own. See the [LICENSE](LICENSE) (GPL-3.0, sections 15 and 16).
 
-> **Written by AI.** The code, patches, tests and documentation in this repository were written by AI.
+> **Written by AI.** The code, patches, tests, documentation and scripts added or modified by this fork were written by AI.
 
 ## Status
 
@@ -50,9 +50,30 @@ an alternative.
 Sound works. Both games include a few [quality-of-life changes](#quality-of-life-changes); each can be turned off at
 build time.
 
+Most testing has been done on Platinum. SoulSilver has had less testing, particularly its experimental FullDex
+layouts.
+
+| Platform | Compatibility |
+|---|---|
+| PPSSPP, PSP-2000 and PSP-3000 | Tested |
+| PSP-1000 | Unsupported (32 MB RAM limit) |
+| PSP Go, PSP-E1000 (Street), PS Vita/PSTV running Adrenaline | Unverified |
+
+## Local wireless (ad hoc)
+
+Platinum has experimental local multiplayer using the PSP's ad hoc networking. It is enabled by default
+(`adhoc=on` in `pspoke.cfg`) and requires two WLAN-capable PSPs running the same build. Local battles, trades and
+Underground communication are available for testing; full battles, trade save persistence and disconnect recovery
+still need validation. Use backed-up or disposable saves.
+
+This is a local PSP-to-PSP protocol, not Nintendo Wi-Fi Connection or DS interoperability. SoulSilver's local
+multiplayer remains unsupported. See the [ad hoc guide](docs/ADHOC.md)
+for setup, limitations and the optional radio test.
+
 ## Not supported yet
 
-- **Wi-Fi and online features:** GTS, Wi-Fi Plaza, online trades and battles, Mystery Gift over the internet.
+- **Internet-based Wi-Fi features:** GTS, Wi-Fi Plaza, online trades and battles, Mystery Gift over the internet.
+  See [Local wireless (ad hoc)](#local-wireless-ad-hoc) for experimental local Platinum multiplayer.
 - **Microphone** features.
 - **Other versions and regions:** only the two US ROMs listed above build (no HeartGold, Diamond/Pearl or
   non-English releases).
@@ -61,11 +82,11 @@ build time.
 
 ## What you need
 
-- A PSP-2000, 3000, Go or E1000, or a PS Vita/PSTV running Adrenaline, with custom firmware that can launch
-  homebrew (tested: PSP-3001 on ARK-4). **The PSP-1000 does not work** (see
-  [upstream issue #10](https://github.com/IbrahimIrfan/pspoke/issues/10)): it has 32 MB of RAM and the port needs
-  about 38 MB,
-  and that comes from the port's memory layout, not a setting. Making it fit is an open issue.
+- A PSP-2000 or PSP-3000 with custom firmware that can launch homebrew (tested on a PSP-3001 with ARK-4),
+  or PPSSPP. See the [compatibility table](#status) for unverified systems.
+  **The PSP-1000 is unsupported** (see [upstream issue #10](https://github.com/IbrahimIrfan/pspoke/issues/10)):
+  it has 32 MB of RAM and the port needs about 38 MB because of its memory layout, not a setting.
+  Making it fit is an open issue.
 - Your own ROM dump of the game (the build checks the SHA1 above).
 - A Mac or a Linux PC with about 3 GB of free disk space and an internet connection.
 
@@ -81,8 +102,8 @@ Clone this fork from its GitHub page, then run:
 ./build.sh soulsilver --rom "/path/to/SoulSilver.nds"
 ```
 
-Platinum builds default to FullDex. Use `--layout dual` or `--layout single` to choose another starting layout;
-these flags set `pspoke.cfg`.
+Both Platinum and SoulSilver builds default to FullDex (`layout=fulldex`). Use `--layout dual` or
+`--layout single` to choose another starting view; these flags set `pspoke.cfg`.
 
 `build.sh` checks for the few tools it needs (git, python3, make, patch, rsync, curl) and offers to install any that
 are missing. Details and per-platform notes (macOS, Linux, Windows/WSL) are in [docs/INSTALL.md](docs/INSTALL.md).
@@ -99,18 +120,21 @@ Options:
 - `PSPDEV=/path/to/pspdev` uses an existing toolchain instead of the downloaded one.
 - `--dev` builds the instrumented version described under [Developer builds](#developer-builds).
 - `--display` picks how the main screen is scaled to the PSP's display (the DS is 256x192, the PSP 480x272):
-  - `nearest` (default): 1.42x with sharp pixels. Crisp, but some pixel rows and columns come out doubled and
-    others not, so lines are slightly uneven and scrolling can shimmer.
-  - `bilinear`: the same size with smoothing. Even and steady, a little softer.
-  - `integer`: exactly 1:1 (256x192, centred with black borders). Perfectly crisp and even, but small.
+  - `area` (default for both games): pixel-coverage scaling for supported FullDex overworld scenes and bilinear
+    filtering for menus.
+  - `nearest`: sharp pixels, but uneven pixel sizes can cause scrolling to shimmer.
+  - `bilinear`: smoother scaling, with a softer image.
+  - `integer`: exactly 1:1 (256x192, centred with black borders). Disables FullDex widescreen composition.
+  - `dswide`: a centred 340x192 FullDex widescreen view.
 
-  The choice is stored in `pspoke.cfg` next to the EBOOT, so you can also change it on the memory stick without
-  rebuilding: edit the line to `display=bilinear`, `display=integer` or `display=nearest`.
-- `--layout` sets the starting display mode in `pspoke.cfg`: Platinum defaults to `fulldex`, which enables
-  FullDex's scene-specific layouts. Use `--layout dual` to show both DS screens or `--layout single` to show
-  one original screen at a time.
-  SELECT + △ switches between dual and single-screen views while playing. Edit `layout=dual` or
-  `layout=fulldex` beside the EBOOT to switch FullDex on or off.
+  The choice is stored in `pspoke.cfg` next to the EBOOT and can be changed without rebuilding.
+  See the [configuration guide](docs/PSPOKE_CFG.md) for all settings.
+- `--layout` sets the starting view in `pspoke.cfg`: both games default to `fulldex`, which enables
+  FullDex's scene-specific layouts. Use `--layout dual` to show both DS screens together or
+  `--layout single` to start with one screen. In Platinum, `single` starts in the same view as `fulldex`;
+  in SoulSilver, `single` starts with the original single-screen view.
+  SELECT + △ switches between dual and single-screen views while playing. Layout choices do not change the
+  build's control mappings or remove its FullDex code.
 - Platinum uses software PCM mixing by default. To compare the PSP voice mixer, add
   `audio=sas` on its own line in `pspoke.cfg` beside the EBOOT and restart the game.
   Set `audio=pcm` or remove the line to switch back. The startup entry in
@@ -152,42 +176,51 @@ scripts/install.sh platinum   "/Volumes/<memory stick>" "/path/to/Platinum.nds"
 scripts/install.sh soulsilver "/Volumes/<memory stick>" "/path/to/SoulSilver.nds"
 ```
 
-This installs the EBOOT and ROM in `PSP/GAME/NativePlatinum/` or `NativeSoulSilver/`.
+This installs the EBOOT, configuration file and ROM in `PSP/GAME/NativePlatinum/` or `NativeSoulSilver/`.
 Both games create a missing save on first launch.
 Existing saves are preserved. For manual installation use these files.
 
 ```
 PSP/GAME/NativePlatinum/EBOOT.PBP                <- dist/platinum/NativePlatinum/EBOOT.PBP
+PSP/GAME/NativePlatinum/pspoke.cfg               <- dist/platinum/NativePlatinum/pspoke.cfg
 PSP/GAME/NativePlatinum/Platinum.nds             <- your ROM
 PSP/GAME/NativePlatinum/Platinum.native.sav      <- created automatically on first launch
 
 PSP/GAME/NativeSoulSilver/EBOOT.PBP              <- dist/soulsilver/NativeSoulSilver/EBOOT.PBP
+PSP/GAME/NativeSoulSilver/pspoke.cfg             <- dist/soulsilver/NativeSoulSilver/pspoke.cfg
 PSP/GAME/NativeSoulSilver/SoulSilver.nds         <- your ROM
 PSP/GAME/NativeSoulSilver/SoulSilver.native.sav  <- created automatically on first launch
 ```
 
 Then launch it from the PSP's Game menu. Keep the CPU at the default speed; the game sets 333 MHz itself.
 
-**Controls for standard layout** (see [FullDex controls](#fulldex-platinum-for-psp-experimental) when using `layout=fulldex`)
-
-The PSP buttons map to the DS buttons (○ = A, ✕ = B, △ = X, □ = Y, L, START, SELECT, D-pad). In the standard layout,
-R is reserved for stylus mode instead of being sent as the DS R button. In dual layout, the two DS screens share
-the PSP display, one large and one small:
-
-- **R** or **SELECT + ✕** toggles stylus mode. Standard SoulSilver also accepts **SELECT + L** for this.
-  In stylus mode the analog stick moves the cursor and **L** taps the screen. The touch screen becomes the large
-  panel in dual layout; in single layout, stylus mode selects which screen is shown.
-- **SELECT + △** switches between dual layout and one screen at full height.
-- **SELECT + □** toggles fast-forward: the game runs at up to 2x speed and `>>` shows in the corner. Music and sound
-  stay at normal speed. On a real PSP the game is already close to its limit in busy areas, so expect nearly 2x in
-  menus, text and quiet places, and less in big cities and battles.
-- **L + R + SELECT** quits the game back to the PSP menu. If the game is saving, it waits until the save has
-  finished (about two seconds after the last write) before quitting.
+See [FullDex controls](#fulldex-controls) for the button mappings in each game.
 
 **Saves:** `Platinum.native.sav` / `SoulSilver.native.sav` are exact Nintendo DS save files: raw 512 KiB
 (524,288 bytes), with no extra PC-only metadata. You can bring over a save from a DS emulator or cartridge dump by
-renaming it. Saves produced by the original PSpoke PC branch are not compatible and must not be renamed or copied
+renaming it. Saves produced by the original pspoke PC branch are not compatible and must not be renamed or copied
 without first converting them to the exact DS format. Back them up before experimenting.
+
+## FullDex controls
+
+Both games use the standard DS button mappings (○ = A, ✕ = B, △ = X, □ = Y, L, START, SELECT and D-pad).
+Platinum also forwards R as the DS R button; SoulSilver reserves R for stylus mode. The screen and stylus controls
+differ between the two games, regardless of the starting layout set in `pspoke.cfg`.
+
+| Action | Platinum | SoulSilver |
+|---|---|---|
+| Switch screens / toggle stylus mode | SELECT + L | SELECT + L, R or SELECT + ✕ |
+| Move stylus cursor | Analog stick in stylus mode | Analog stick in stylus mode |
+| Tap touch screen | ○ in stylus mode | L in stylus mode |
+| Toggle dual / single-screen view | SELECT + △ | SELECT + △ |
+| Toggle fast-forward | SELECT + □ | SELECT + □ |
+| Return to PSP menu | HOME | L + R + SELECT (waits for the save to finish) |
+
+In the standard dual-screen view, the touch screen becomes the large panel when stylus mode is active. Fast-forward runs the game
+at up to 2x speed; actual speed depends on the scene and hardware. Music and sound stay at normal speed.
+Always finish saving before exiting either game.
+
+See the [configuration guide](docs/PSPOKE_CFG.md) for display, layout and other FullDex settings.
 
 ## Developer builds
 
@@ -209,8 +242,8 @@ the next launch, which replaces it. Remove the marker to disable tracing. See [d
 
 ## Bug reports and contributing
 
-PSpoke MountainBub Fork is a beta, so reports and help are very welcome. Check this fork's GitHub Issues tab first
-for known bugs. Enable Issues in this repository's GitHub settings so users can report them here.
+pspoke MountainBub Fork is a beta, so reports and help are very welcome. Check this fork's GitHub Issues tab first
+for known bugs.
 
 **Found a bug?** Open an issue in this fork's issue tracker, not in the original pspoke repository, with:
 - the game and what happened (what you did right before, and whether it happens again),
@@ -245,7 +278,7 @@ At runtime the game reads its data files (graphics, maps, sound) from your ROM o
 
 ## Credits and licenses
 
-PSpoke MountainBub Fork builds on the original pspoke project and years of reverse engineering and tooling by
+pspoke MountainBub Fork builds on the original pspoke project and years of reverse engineering and tooling by
 others, and the people behind that work deserve the credit far more than this project does. In particular:
 **[pret](https://github.com/pret)** and its contributors, whose Platinum and HeartGold/SoulSilver
 decompilations are what everything here is built on; **[cybervisi0n](https://github.com/cybervisi0n)**, whose PC
@@ -273,7 +306,7 @@ If you find pspoke useful, their projects are the ones to thank and support.
   `port/soulsilver-native-data/python/ndspy-4.2.0.dist-info/LICENSE`.
 - [metang](https://github.com/lhearachel/metang), [PSPDEV](https://github.com/pspdev).
 
-PSpoke MountainBub Fork is licensed under the **GNU General Public License v3.0** (`LICENSE`) because its renderer
+pspoke MountainBub Fork is licensed under the **GNU General Public License v3.0** (`LICENSE`) because its renderer
 is derived from melonDS. The bundled ndspy package and melonDS headers retain their respective license notices. Other pinned
 upstream projects are fetched at build time as listed in `third_party.lock`; check each project's license separately.
 The games are the property of their respective owners.
