@@ -2037,3 +2037,14 @@
      // PSP: a full OAM buffer drops the sprite, as on a retail cartridge (asserts stripped). One frame of the Fly
      // take-off cut-in asks for 132 of the 124 main-screen slots; with kept asserts that crashed.
      #ifndef SDK_BUILD_PSP
+--- a/applications__title_screen.c
++++ b/applications__title_screen.c
+@@ -960,5 +960,7 @@
+         titleScreen->graphics.introCamera);
+ 
+-    Camera_SetClipping(FX32_CONST(0), FX32_CONST(300), titleScreen->graphics.introCamera);
++    // A zero near plane collapses Z/W on the PSP. Keep perspective depth
++    // and allow room for the bottom of the funnel during the overhead zoom.
++    Camera_SetClipping(FX32_CONST(8), FX32_CONST(512), titleScreen->graphics.introCamera);
+ 
+     VecFx32 pos = { 0, 0, FX32_CONST(37.5) };
