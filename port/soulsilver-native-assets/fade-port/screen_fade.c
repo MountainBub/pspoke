@@ -78,7 +78,7 @@ static void Task_ResetScreenMasterBrightness(SysTask *task, void *data);
 static void DummyHBlankCallback(void *data);
 
 /* Only brightness types have completed the SoulSilver assembly audit. */
-static const ScreenFadeFunc sScreenFadeFuncs[2] = { sub_0200F85C, sub_0200F878 };
+static const ScreenFadeFunc sScreenFadeFuncs[10] = { [0]=sub_0200F85C, [1]=sub_0200F878, [5]=sub_0200F948, [8]=sub_0200F9D8, [9]=sub_0200FA14 };
 
 extern unsigned char ssdata_unk_0200FA24__021D0EF4[];
 #define sScreenFadeManager (*(ScreenFadeManager *)(void *)ssdata_unk_0200FA24__021D0EF4)
@@ -90,12 +90,34 @@ _Static_assert(offsetof(ScreenFade,data)==0x14,"SoulSilver fade work data ABI");
 _Static_assert(sizeof(ScreenFadeHBlanks)==0x18,"SoulSilver HBlank ABI");
 _Static_assert(sizeof(HardwareWindowSettings)==0xc0,"SoulSilver hardware-window ABI");
 
+extern int SSFade_CopyWindowRows(const ScreenFade *fade,unsigned char rows[192]);
+/* A renderer hook, using the same buffer the original HBlank callback reads. */
+int SSNativeFadeWindowRows(unsigned screen,unsigned char rows[192])
+{
+    if(screen>=2 || !rows)return -1;
+    ScreenFadeManager *manager=&sScreenFadeManager;
+    if(!manager->active || !manager->hblanks.running[screen])return 0;
+    return SSFade_CopyWindowRows(screen?&manager->subScreenFade:&manager->mainScreenFade,rows);
+}
+
 
 void StartScreenFade(enum FadeMode mode, enum FadeType typeMain, enum FadeType typeSub, u16 color, int steps, int framesPerStep, enum HeapID heapID)
 {
     GF_ASSERT(steps > 0);
     GF_ASSERT((unsigned)mode < 5);
-    GF_ASSERT((unsigned)typeMain < 2 && (unsigned)typeSub < 2);
+    /* PSP port: only the brightness fades (and 5, 8) are implemented in this engine.
+       The Bag opens with a downward wipe (types 3/3) and asserted here. Until the
+       wipe routines are ported, an unimplemented type becomes the brightness fade in
+       the same direction (even = out, odd = in), so the game keeps going. */
+    {
+        extern void PSPNativeMemLog(const char *, ...);
+        enum FadeType origMain = typeMain, origSub = typeSub;
+        if ((unsigned)typeMain >= 10 || !sScreenFadeFuncs[typeMain]) typeMain = (typeMain & 1) ? FADE_TYPE_BRIGHTNESS_IN : FADE_TYPE_BRIGHTNESS_OUT;
+        if ((unsigned)typeSub >= 10 || !sScreenFadeFuncs[typeSub]) typeSub = (typeSub & 1) ? FADE_TYPE_BRIGHTNESS_IN : FADE_TYPE_BRIGHTNESS_OUT;
+        if (origMain != typeMain || origSub != typeSub) PSPNativeMemLog("[SS-FADE] wipe type %d/%d not ported: brightness %d/%d used", (int)origMain, (int)origSub, (int)typeMain, (int)typeSub);
+    }
+    GF_ASSERT((unsigned)typeMain < 10 && (unsigned)typeSub < 10);
+    GF_ASSERT(sScreenFadeFuncs[typeMain] && sScreenFadeFuncs[typeSub]);
     GF_ASSERT(framesPerStep > 0);
     GF_ASSERT(sScreenFadeManager.active == FALSE);
 

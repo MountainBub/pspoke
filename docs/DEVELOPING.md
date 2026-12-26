@@ -5,8 +5,8 @@
 | Path | What it is |
 |---|---|
 | `build.sh` | Entry point: ROM check, then `scripts/<game>.sh`. |
-| `scripts/` | Build steps (`fetch.sh`, `stage.sh`, `platinum.sh`, ...), `prereqs.sh` (checks git/python3/make/patch/rsync/curl/tar and offers to install what is missing; `PSPPOKE_ASSUME_YES=1` skips the prompt), `install.sh`, `make_save.py`, `check_native_pbp.py` (PSP loader limits). |
-| `port/` | pspoke's own code, laid out as the build tree expects (`port/<component>/...`). |
+| `scripts/` | Build steps (`fetch.sh`, `stage.sh`, `platinum.sh`, ...), `prereqs.sh` (checks git/python3/make/patch/rsync/curl/tar and offers to install what is missing; `PSPPOKE_ASSUME_YES=1` skips the prompt), `install.sh`, `check_native_pbp.py` (PSP loader limits). |
+| `port/` | PSP runtime and build tools. Staging places components from `port/probes/` alongside the other components in `test_out/`. |
 | `patches/` | Patches applied to the downloaded decompilations and to generated per-overlay source copies. |
 | `docs/QOL.md` | Every quality-of-life change, per Pokémon/item, and its build flag. |
 | `docs/INSTALL.md` | Prerequisites and per-platform install notes (macOS, Linux, Windows/WSL). |
@@ -18,6 +18,8 @@
 
 Main components in `port/` (Platinum):
 
+- `probes/native-core-proof/` rebuilds the trainer AI.
+
 - `native-audio-app/`: the PSP program. `main.c` (boot, ROM and save paths), `frame.c` (frame loop, pacing, DEV logging),
   `input.c`, `osk.c`/`naming_osk.c` (PSP on-screen keyboard for name entry), `platform.c`, `services/` (file system from
   the ROM, DMA, locks, power). `overlays/` turns the game's DS overlays into native modules (`generate.py`, `build.py`,
@@ -25,11 +27,11 @@ Main components in `port/` (Platinum):
 - `native-stack-render/`: the DS 3D-to-PSP-GPU renderer (display-list cache, fixed-point fast paths, pipelined present,
   texture change detection from VRAM writes: `native-audio-app/vram_dirty.c` + `opttex_redirect.py`).
 - `native-render-opt/`: melonDS-derived 2D engine (`GPU2D_Soft.cpp`, `native_gpu.cpp`).
-- `native-probe/`: header generators, register/memory backing, network/internal library compile scripts, particle fix.
-- `native-audio-sound/`, `native-audio-probe/`: DS sound engine; `sas_out.c` plays its channels through the PSP sceSasCore
-  voice mixer (no CPU mixing).
+- `probes/native-probe/`: header generators, register/memory backing, network/internal library compile scripts, particle fix.
+- `native-audio-sound/`, `probes/native-audio-probe/`: DS sound engine; `sas_out.c` uses software PCM by default on Platinum.
+  Set `audio=sas` to use the PSP sceSasCore voice mixer.
 - Small services: `native-threads`, `native-alarms`, `native-offline`, `native-sdl-thread`, `native-cadence`,
-  `native-memory-probe`, `native-backup-probe` (save file), `native-sdk-probe` (SDK compile).
+  `probes/native-memory-probe`, `probes/native-backup-probe` (save file), `probes/native-sdk-probe` (SDK compile).
 
 SoulSilver components in `port/` (it reuses the SDK, services and renderer core above):
 
@@ -42,7 +44,7 @@ SoulSilver components in `port/` (it reuses the SDK, services and renderer core 
 - `soulsilver-native-codegen/`, `soulsilver-native-play/maploader/`: translate not-yet-decompiled ARM assembly from the
   decompilation into C (`library.py`, `port.py`; seeds and ABI notes in the JSON files).
 - Smaller native ports: `soulsilver-native-{player-movement,menu-sprites,window,sound-helpers,islands,particles,billboards}`,
-  `soulsilver-native-assets/fade-port/wipe-candidate` (screen wipes) and `render-fastcompare` (SoulSilver renderer variant).
+  `soulsilver-native-assets/fade-port` (screen wipes) and `render-fastcompare` (SoulSilver renderer variant).
 - `native-sound-audio/`: SoulSilver's sound backend (same sceSasCore output, `sas_out.c`).
 
 Folder names are historical (each started as an isolated proof); build scripts rely on this relative layout.
@@ -62,11 +64,11 @@ debug output. printf is invisible on real hardware, so log through `PSPNativeMem
 
 ## Iterating
 
-After a full build, edit files directly in `.work/tree/test_out/...` and rerun `./build.sh`: finished phases are
-skipped via `.work/tree/.stamp-*` files (delete a stamp to redo that phase), and the renderer and app are always
-relinked. Copy changes back into `port/` (or turn decompilation changes into a patch in `patches/`) before committing.
-If you edit `port/` directly instead, run `./build.sh clean` before rebuilding (downloads in `.cache` are kept): staging
-copies `port/` with its original timestamps, so an already-built object can look newer than your change and be reused.
+Edit sources in `port/` and decompilation patches in `patches/`. The build fingerprints sources,
+build scripts (excluding the installer), patches, bundled dependencies, the lockfile and tool paths before reusing phase stamps.
+A change restages both games on the next build. Unchanged inputs reuse the expensive compilation phases.
+Keep edits out of `.work/tree/` because restaging replaces that generated directory.
+Run `./build.sh clean` after replacing a compiler in place.
 
 ## Tests
 
@@ -89,3 +91,51 @@ Other checks:
 - Never commit ROMs, saves, extracted game data, compiled objects or EBOOTs (`.gitignore` covers them).
 - Decompilation changes go in `patches/`, not as copied source files.
 - Keep melonDS/libntr license headers in derived files.
+
+## Adding game support
+
+Only Platinum and SoulSilver currently build. For another cartridge, start by identifying which code
+can be shared with a working game and which parts depend on the ROM revision.
+
+- Define the verified cartridge name, identifier and SHA1 in `game_info` in `scripts/common.sh`.
+  The build, installer and regression runner use the same entry. Keep the PSP folder and save names
+  distinct for each game, even when two versions use the same engine.
+- Reuse the PSP renderer, input, sound and SDK services where they match the game's requirements.
+  Keep ROM extraction, overlay tables, patches and scene rules with the game or engine that owns them.
+  Diamond and Pearl can start with a comparison against Platinum, and HeartGold against SoulSilver.
+  Check the Gen V engine separately before sharing Black/White or Black 2/White 2 code.
+- Add a build command in `scripts/<game>.sh`. Stage sources through `phase_base`, then use
+  `finish_build` for the loader check, EBOOT and configuration. Include the game's outputs in
+  `build.sh clean` and add a boot test before listing it as supported.
+- The PSP menu title uses `VERSION`. The repository distributes source. Build packages stay local.
+
+## Developer builds
+
+```sh
+./build.sh platinum   --rom "/path/to/Platinum.nds"   --dev
+./build.sh soulsilver --rom "/path/to/SoulSilver.nds" --dev
+```
+
+`--dev` builds `dist/platinum-dev/` or `dist/soulsilver-dev/` with an on-screen fps counter and performance lines
+written to `native-memlog.txt` next to the EBOOT: frame timing and GPU sync stats for both games, plus a
+game-thread profile and a 3D renderer profile on Platinum. Normal builds have no on-screen counter.
+
+FullDex logs naming-screen checkpoints to `keyboard-trace.txt` and detected fatal errors, aborts and keyboard memory check failures to `native-crash.txt`. Both files append across launches. Copy them along with `native-memlog.txt` after a crash. A freeze or loss of power may leave only the last checkpoint.
+
+For a Platinum performance trace, place an empty `ride-profile.txt` beside `EBOOT.PBP` before starting.
+Every 300 frames the game writes a `[RIDE]` summary to `native-memlog.txt`. Times are in microseconds.
+Peak read and graphics wait times refer to the slowest frame in that interval. Copy the log before
+the next launch, which replaces it. Remove the marker to disable tracing.
+
+## How it works
+
+1. `build.sh` checks your ROM and downloads the decompilation and NitroSDK-replacement sources at pinned commits
+   (`third_party.lock`).
+2. It applies pspoke's patches (`patches/`) and generates headers from the decompilation's data files.
+3. It compiles the game's C code, the SDK libraries and pspoke's PSP platform layer (`port/`: memory/register
+   emulation, threads, audio, file system, save, input, on-screen keyboard) for the PSP's MIPS CPU.
+4. The DS 3D and 2D graphics commands are translated to the PSP GPU by pspoke's renderer. Its software 2D renderer
+   is derived from melonDS and includes four bundled melonDS headers.
+5. Everything is linked into `EBOOT.PBP`, which is checked against the PSP firmware loader's limits.
+
+At runtime the game reads its data files (graphics, maps, sound) from your ROM on the memory stick.

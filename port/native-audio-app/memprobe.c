@@ -26,12 +26,11 @@
 /* Renderer-side accounting (defined in ../native-osk-render). */
 /* Weak so the same probe can also be linked against the unmodified
  * native-next-render library for before/after comparison. */
-extern void PSPNativeRenderMemStats(unsigned *count, unsigned *bytes, unsigned *high,
-                                    unsigned *calls, unsigned *fails,
-                                    unsigned *guHigh, unsigned *guCap) __attribute__((weak));
+extern void PSPNativeRenderMemStats(unsigned *count, unsigned *bytes, unsigned *high, unsigned *calls,
+                                    unsigned *fails, unsigned *guHigh, unsigned *guCap) __attribute__((weak));
 extern void PSPNativeG3CacheStats(unsigned *entries, unsigned *bytes, unsigned *highBytes,
-                                  unsigned *highEntries, unsigned *retries,
-                                  unsigned *oversize, unsigned *evictions) __attribute__((weak));
+                                  unsigned *highEntries, unsigned *retries, unsigned *oversize,
+                                  unsigned *evictions) __attribute__((weak));
 extern unsigned PSPNativeRenderFrameCount(void);
 
 #if PSP_NATIVE_MEMLOG
@@ -40,8 +39,7 @@ static const char *const kLogPath = "native-memlog.txt";
 static int logStarted;
 #endif
 
-void PSPNativeMemLog(const char *fmt, ...)
-{
+void PSPNativeMemLog(const char *fmt, ...) {
     char line[400];
     va_list ap;
     va_start(ap, fmt);
@@ -50,10 +48,9 @@ void PSPNativeMemLog(const char *fmt, ...)
     printf("%s\n", line);
 #if PSP_NATIVE_MEMLOG
     {
-        SceUID fd = sceIoOpen(kLogPath,
-                              logStarted ? (PSP_O_WRONLY | PSP_O_APPEND)
-                                         : (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC),
-                              0777);
+        SceUID fd = sceIoOpen(
+            kLogPath, logStarted ? (PSP_O_WRONLY | PSP_O_APPEND) : (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC),
+            0777);
         if (fd >= 0) {
             logStarted = 1;
             sceIoWrite(fd, line, strlen(line));
@@ -67,10 +64,9 @@ void PSPNativeMemLog(const char *fmt, ...)
 /* uordblks is the honest "bytes currently handed out by malloc": it covers the
  * renderer atlases, the renderer texture cache, the overlay data snapshots and
  * anything newlib itself allocated. arena is how far the heap has grown. */
-extern unsigned PSPNativeStackHighWater(unsigned*);
-extern void PSPNativeRomFSStats(unsigned*,unsigned*,unsigned*,unsigned*) __attribute__((weak));
-void PSPNativeMemReport(const char *tag)
-{
+extern unsigned PSPNativeStackHighWater(unsigned *);
+extern void PSPNativeRomFSStats(unsigned *, unsigned *, unsigned *, unsigned *) __attribute__((weak));
+void PSPNativeMemReport(const char *tag) {
     struct mallinfo mi = mallinfo();
     unsigned aCount = 0, aBytes = 0, aHigh = 0, aCalls = 0, aFails = 0, guHigh = 0, guCap = 0;
     unsigned tEnt = 0, tBytes = 0, tHighB = 0, tHighE = 0, tRetry = 0, tOver = 0, tEvict = 0;
@@ -90,11 +86,9 @@ void PSPNativeMemReport(const char *tag)
                     "atlas=%u/%u B (high %u B, calls %u, fails %u) "
                     "tex=%u ent/%u B (high %u B/%u ent, retries %u, oversize %u, evict %u) "
                     "gulist_high=%u/%u rom_open=%u/%u (open_fail %u, read_fail %u)",
-                    tag, PSPNativeRenderFrameCount(), stackUsed, stackTotal,
-                    mi.uordblks, mi.fordblks, mi.arena,
-                    (int)sceKernelMaxFreeMemSize(), (int)sceKernelTotalFreeMemSize(),
-                    aCount, aBytes, aHigh, aCalls, aFails,
-                    tEnt, tBytes, tHighB, tHighE, tRetry, tOver, tEvict,
+                    tag, PSPNativeRenderFrameCount(), stackUsed, stackTotal, mi.uordblks, mi.fordblks,
+                    mi.arena, (int)sceKernelMaxFreeMemSize(), (int)sceKernelTotalFreeMemSize(), aCount,
+                    aBytes, aHigh, aCalls, aFails, tEnt, tBytes, tHighB, tHighE, tRetry, tOver, tEvict,
                     guHigh, guCap, fsOpen, fsHigh, fsOpenFail, fsReadFail);
 }
 
@@ -102,23 +96,24 @@ void PSPNativeMemReport(const char *tag)
 /* Every scene in this game is entered through ApplicationManager_New with a
  * known const template, so wrapping it gives exact, cheap scene markers. */
 #define T(name) extern const char name[];
-T(gTitleScreenAppTemplate) T(gMainMenuAppTemplate) T(gOpeningCutsceneAppTemplate)
-T(gGameStartNewSaveAppTemplate) T(gGameStartLoadSaveAppTemplate)
-T(gGameStartRowanIntroAppTemplate) T(gRowanIntroAppTemplate)
-T(gNamingScreenAppTemplate) T(gPokemonPartyAppTemplate)
-T(gFieldMapTemplate) T(gFieldSystemNewGameTemplate)
+T(gTitleScreenAppTemplate)
+T(gMainMenuAppTemplate) T(gOpeningCutsceneAppTemplate) T(gGameStartNewSaveAppTemplate)
+    T(gGameStartLoadSaveAppTemplate) T(gGameStartRowanIntroAppTemplate) T(gRowanIntroAppTemplate)
+        T(gNamingScreenAppTemplate) T(gPokemonPartyAppTemplate) T(gFieldMapTemplate)
+            T(gFieldSystemNewGameTemplate)
 #undef T
 
-static const char *TemplateName(const void *t)
-{
-#define M(name) if ((const char *)t == name) return #name;
-    M(gTitleScreenAppTemplate) M(gMainMenuAppTemplate) M(gOpeningCutsceneAppTemplate)
-    M(gGameStartNewSaveAppTemplate) M(gGameStartLoadSaveAppTemplate)
-    M(gGameStartRowanIntroAppTemplate) M(gRowanIntroAppTemplate)
-    M(gNamingScreenAppTemplate) M(gPokemonPartyAppTemplate)
-    M(gFieldMapTemplate) M(gFieldSystemNewGameTemplate)
+                static const char *TemplateName(const void *t) {
+#define M(name)                                                                                              \
+    if ((const char *)t == name)                                                                             \
+        return #name;
+    M(gTitleScreenAppTemplate)
+    M(gMainMenuAppTemplate) M(gOpeningCutsceneAppTemplate) M(gGameStartNewSaveAppTemplate)
+        M(gGameStartLoadSaveAppTemplate) M(gGameStartRowanIntroAppTemplate) M(gRowanIntroAppTemplate)
+            M(gNamingScreenAppTemplate) M(gPokemonPartyAppTemplate) M(gFieldMapTemplate)
+                M(gFieldSystemNewGameTemplate)
 #undef M
-    return NULL;
+                    return NULL;
 }
 
 extern void *__real_ApplicationManager_New(const void *tmpl, void *args, int heapID);
@@ -126,8 +121,7 @@ extern void *__real_ApplicationManager_New(const void *tmpl, void *args, int hea
 /* naming_osk.c: hands back the substitute naming application. */
 extern const void *PSPNativeNamingOskTemplate(int heapID);
 
-void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
-{
+void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID) {
 #ifdef PSPOKE_FULLDEX
     extern void FullDexBootPair(int);
     FullDexBootPair(tmpl == gOpeningCutsceneAppTemplate || tmpl == gTitleScreenAppTemplate);
@@ -172,8 +166,7 @@ void *__wrap_ApplicationManager_New(const void *tmpl, void *args, int heapID)
 
 /* New-high-water tracking: reported only when malloc usage climbs past the next
  * 128 KiB step, so it is an event log, not a per-frame log. */
-void PSPNativeMemPoll(void)
-{
+void PSPNativeMemPoll(void) {
 #if !defined(PSPOKE_FULLDEX) || defined(PSP_NATIVE_DEV)
     static int step;
     struct mallinfo mi = mallinfo();
@@ -190,8 +183,7 @@ void PSPNativeMemPoll(void)
  * is a black screen and a power-off with no evidence at all. Route them through
  * the card log first, and record the last scene and the memory picture with
  * them, so the user can read native-memlog.txt off the memory stick afterwards. */
-void PSPNativeFatal(const char *what)
-{
+void PSPNativeFatal(const char *what) {
 #ifdef PSPOKE_FULLDEX
     extern void PSPPersistFatal(const char *);
     PSPPersistFatal(what);
@@ -204,25 +196,24 @@ void PSPNativeFatal(const char *what)
 #ifdef PSPOKE_FULLDEX
 /* Keep the last cutscene trace even when a console powers off. Never log
  * trainer data or write to the save. */
-void PSPTradeTrace(int phase)
-{
-    static const char *const steps[] = {
-        "send", "tube", "flyby", "wormhole", "receive ball",
-        "reveal", "receive", "finishing", "complete"
-    };
+void PSPTradeTrace(int phase) {
+    static const char *const steps[] = {"send",   "tube",    "flyby",     "wormhole", "receive ball",
+                                        "reveal", "receive", "finishing", "complete"};
     FILE *log = fopen("trade.log", phase < 0 ? "w" : "a");
-    if (!log) return;
-    const char *name = phase == -2 ? "animation skipped" :
-        (unsigned)phase < sizeof steps / sizeof *steps ? steps[phase] : "init";
-    fprintf(log, "%u ms  %s\n", (unsigned)(sceKernelGetSystemTimeWide()/1000), name);
+    if (!log)
+        return;
+    const char *name = phase == -2                                      ? "animation skipped"
+                       : (unsigned)phase < sizeof steps / sizeof *steps ? steps[phase]
+                                                                        : "init";
+    fprintf(log, "%u ms  %s\n", (unsigned)(sceKernelGetSystemTimeWide() / 1000), name);
     fclose(log);
 }
 
 #include "../shared/config.h"
-int PSPTradeSkipAnimation(void)
-{
+int PSPTradeSkipAnimation(void) {
     int skip = !PSPokeLoadConfig(0).tradeAnimation;
-    if (skip) PSPTradeTrace(-2);
+    if (skip)
+        PSPTradeTrace(-2);
     return skip;
 }
 #endif
@@ -231,76 +222,72 @@ int PSPTradeSkipAnimation(void)
 // Independent of the per-boot memlog. Batch setup events by phase to
 // reduce Memory Stick latency. Never log entered text or save contents.
 static const char *volatile keyboardStage;
-static void persistDiagnostic(const char *path, const char *line)
-{
+static void persistDiagnostic(const char *path, const char *line) {
     SceUID fd = sceIoOpen(path, PSP_O_CREAT | PSP_O_APPEND | PSP_O_WRONLY, 0777);
-    if (fd < 0) return;
+    if (fd < 0)
+        return;
     sceIoWrite(fd, line, strlen(line));
     sceIoClose(fd);
 }
 
-void PSPKeyboardTrace(const char *stage)
-{
+void PSPKeyboardTrace(const char *stage) {
     static char batch[1024];
     static unsigned used;
     char line[144];
     keyboardStage = stage;
-    snprintf(line,sizeof line,"[KEYBOARD] frame=%u %s\n", PSPNativeRenderFrameCount(),stage);
+    snprintf(line, sizeof line, "[KEYBOARD] frame=%u %s\n", PSPNativeRenderFrameCount(), stage);
     unsigned len = strlen(line);
     if (used + len >= sizeof batch) {
-        persistDiagnostic("keyboard-trace.txt",batch);
+        persistDiagnostic("keyboard-trace.txt", batch);
         used = 0;
     }
-    memcpy(batch+used,line,len+1);
+    memcpy(batch + used, line, len + 1);
     used += len;
-    if (!strcmp(stage,"create heap") || !strcmp(stage,"first software draw complete")
-        || !strcmp(stage,"hardware rendering") || !strcmp(stage,"software rendering")
-        || !strcmp(stage,"ready for input") || !strcmp(stage,"closed")) {
-        persistDiagnostic("keyboard-trace.txt",batch);
+    if (!strcmp(stage, "create heap") || !strcmp(stage, "first software draw complete") ||
+        !strcmp(stage, "hardware rendering") || !strcmp(stage, "software rendering") ||
+        !strcmp(stage, "ready for input") || !strcmp(stage, "closed")) {
+        persistDiagnostic("keyboard-trace.txt", batch);
         used = 0;
     }
-    if (!strcmp(stage,"closed")) keyboardStage = NULL;
+    if (!strcmp(stage, "closed"))
+        keyboardStage = NULL;
 }
 
-void PSPPersistFatal(const char *what)
-{
+void PSPPersistFatal(const char *what) {
     char line[320];
-    snprintf(line,sizeof line,"[FATAL] %s\n",what);
-    persistDiagnostic("native-crash.txt",line);
+    snprintf(line, sizeof line, "[FATAL] %s\n", what);
+    persistDiagnostic("native-crash.txt", line);
 }
 
 // GCC passes the source location first in both UBSan descriptor types.
-typedef struct { const char *file; unsigned line, column; } CheckLocation;
+typedef struct {
+    const char *file;
+    unsigned line, column;
+} CheckLocation;
 extern void __real_abort(void) __attribute__((noreturn));
-static void recordFault(const char *reason, const CheckLocation *loc, unsigned value,
-                        void *caller) __attribute__((noreturn));
-static void recordFault(const char *reason, const CheckLocation *loc, unsigned value,
-                        void *caller)
-{
+static void recordFault(const char *reason, const CheckLocation *loc, unsigned value, void *caller)
+    __attribute__((noreturn));
+static void recordFault(const char *reason, const CheckLocation *loc, unsigned value, void *caller) {
     char line[384];
     const char *stage = keyboardStage;
-    const char *file = loc ? strrchr(loc->file,'/') : NULL;
+    const char *file = loc ? strrchr(loc->file, '/') : NULL;
     // Relative to a known symbol in the matching ELF, independent of PRX relocation.
-    snprintf(line,sizeof line,
-        "[FAULT] %s %s:%u:%u value=%08x caller=%p anchor=%p frame=%u keyboard=%s\n",
-        reason, loc ? (file ? file+1 : loc->file) : "-", loc ? loc->line : 0,
-        loc ? loc->column : 0, value, caller, (void*)PSPKeyboardTrace,
-        PSPNativeRenderFrameCount(),stage ? stage : "inactive");
-    persistDiagnostic("native-crash.txt",line);
-    PSPNativeMemLog("%s",line);
+    snprintf(line, sizeof line, "[FAULT] %s %s:%u:%u value=%08x caller=%p anchor=%p frame=%u keyboard=%s\n",
+             reason, loc ? (file ? file + 1 : loc->file) : "-", loc ? loc->line : 0, loc ? loc->column : 0,
+             value, caller, (void *)PSPKeyboardTrace, PSPNativeRenderFrameCount(),
+             stage ? stage : "inactive");
+    persistDiagnostic("native-crash.txt", line);
+    PSPNativeMemLog("%s", line);
     __real_abort();
 }
 
-void __wrap_abort(void)
-{
+void __wrap_abort(void) {
     recordFault("abort", NULL, 0, __builtin_return_address(0));
 }
-void __ubsan_handle_out_of_bounds_abort(void *data, void *index)
-{
+void __ubsan_handle_out_of_bounds_abort(void *data, void *index) {
     recordFault("array bounds", data, (unsigned)index, __builtin_return_address(0));
 }
-void __ubsan_handle_type_mismatch_v1_abort(void *data, void *ptr)
-{
-    recordFault(ptr ? "misaligned access" : "null access",data,(unsigned)ptr,__builtin_return_address(0));
+void __ubsan_handle_type_mismatch_v1_abort(void *data, void *ptr) {
+    recordFault(ptr ? "misaligned access" : "null access", data, (unsigned)ptr, __builtin_return_address(0));
 }
 #endif

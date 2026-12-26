@@ -1,5 +1,7 @@
 # pspoke tests
 
+Run `bash tests/host.sh` for the standalone C/C++, animation and script checks without a ROM or emulator.
+
 `tests/run.sh` is the regression suite. It builds each game with `./build.sh`, checks the EBOOT against the PSP
 loader limits, and then, if you have headless PPSSPP, replays recorded scenarios and reads the game's own log for
 traps, missing overlays and the events each scenario is expected to reach.
@@ -20,6 +22,11 @@ tests/run.sh --list
 Results go to `.work/tests/`: `summary.txt`, and for each scenario `<name>.log` (PPSSPP log with the game's
 `native-memlog.txt` appended) and `<name>.png` (the last frame). The runner ends by relinking the normal build, so
 `dist/` is left as `./build.sh` produces it. `--skip-build` reuses the existing `.work` tree without rebuilding first.
+
+The Platinum replay build uses the release FullDex flags, G2D objects and configuration, plus a frame
+limit and scenario-specific diagnostics. The boot check expects the default PCM mixer.
+`--skip-build`, `--only` and `--quick` require headless PPSSPP. Explicitly requested cases that
+cannot run fail the suite. Without an explicit filter, missing optional saves count as skips.
 
 Run this before opening a pull request. The QoL scenarios (`qol-*`) expect the default build switches; they fail on
 purpose on a `--no-trade-evos` or `--no-repel-prompt` build.
@@ -62,7 +69,7 @@ for trying a build on a PSP.
 | Name | What it covers |
 |---|---|
 | `boot` (Platinum) | Blank save through the title and intro for 60 s of game time; sound engine ready, no traps. |
-| `quit-combo` (Platinum) | Holds L+R+SELECT on the title screen; the game must log `[QUIT]` and exit to the PSP menu (issue #16: the combo was never polled). |
+| `quit-combo` (Platinum) | Holds L+R+SELECT on the title screen. FullDex must continue to the frame limit because HOME handles exit. |
 | `fast-forward` (Platinum) | SELECT+□ on the title screen turns on 2x fast-forward (`[FF]` log line); the game must keep running to the frame bound. |
 | `weather-snow`, `weather-sand`, `weather-ash` (Platinum) | A new game on a blank save (`newgame-warp.h`), then a warp into Snowpoint City, Route 228 and Route 227. Their snow, sand and ash particles keep pointers in s64 work slots off ARM: snow and sand failed an s32-sized size check, ash wrote s32 and read s64 (a NULL read). |
 | `weather-thunder` (Platinum) | The same new game, warped to Route 212 South with `FORCE_WEATHER=4` (diag_warp.c). The lightning task was allocated 40 bytes and wrote 64. |
@@ -118,15 +125,7 @@ Without `--platinum-save` these scenarios are reported as skipped.
 
 ## Not covered yet
 
-- A committed Platinum fixture: the old scripted new-game replay (`input_script.h`) predates the instant-text
-  change and no longer lines up with the intro. Recording a new one (the intro needs touch presses, which the
-  script format supports) and saving a synthetic fixture from it would let the Platinum scenarios run without
-  `--platinum-save`.
+- Platinum overworld scenarios still require a user-supplied save. New scripted scenarios must
+  supply their own input header through `plat_case` in `tests/run.sh`.
 - Nothing here measures performance or sound on the real PSP; see `docs/DEVELOPING.md` for the `--dev` build's
   on-card logging.
-
-## FullDex build parity
-
-Run `bash tests/shared/build-parity.sh "/path/to/Platinum.nds"` from the repository root.
-It compares the old FullDex alias with the standard Platinum command, checks the initial
-layout and filter, and leaves the standard build in `dist/platinum/NativePlatinum/`.

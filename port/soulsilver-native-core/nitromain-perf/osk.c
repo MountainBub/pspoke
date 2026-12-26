@@ -62,8 +62,7 @@ static unsigned sStateFrames;
 extern void PSPNativeMemLog(const char *fmt, ...);
 
 /* Length of a NUL-terminated UTF-16 string, without pulling in wide-char libc. */
-static int Utf16Len(const unsigned short *s)
-{
+static int Utf16Len(const unsigned short *s) {
     int n = 0;
     while (s && s[n]) {
         n++;
@@ -71,36 +70,30 @@ static int Utf16Len(const unsigned short *s)
     return n;
 }
 
-int PSPNativeOskIsActive(void)
-{
+int PSPNativeOskIsActive(void) {
     return sState != OSK_IDLE;
 }
 
-int PSPNativeOskFinished(void)
-{
+int PSPNativeOskFinished(void) {
     return sState == OSK_DONE;
 }
 
-int PSPNativeOskAccepted(void)
-{
+int PSPNativeOskAccepted(void) {
     return sAccepted;
 }
 
-const unsigned short *PSPNativeOskText(void)
-{
+const unsigned short *PSPNativeOskText(void) {
     return sOut;
 }
 
-void PSPNativeOskRelease(void)
-{
+void PSPNativeOskRelease(void) {
     sState = OSK_IDLE;
     sAccepted = 0;
     sSawVisible = 0;
     sStateFrames = 0;
 }
 
-void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext, int limit)
-{
+void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext, int limit) {
     int i;
 
     if (limit < 1) {
@@ -124,10 +117,8 @@ void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext,
     memset(&sData, 0, sizeof(sData));
     sData.language = PSP_UTILITY_OSK_LANGUAGE_ENGLISH;
     sData.lines = 1;
-    sData.inputtype = PSP_UTILITY_OSK_INPUTTYPE_LATIN_DIGIT
-        | PSP_UTILITY_OSK_INPUTTYPE_LATIN_SYMBOL
-        | PSP_UTILITY_OSK_INPUTTYPE_LATIN_LOWERCASE
-        | PSP_UTILITY_OSK_INPUTTYPE_LATIN_UPPERCASE;
+    sData.inputtype = PSP_UTILITY_OSK_INPUTTYPE_LATIN_DIGIT | PSP_UTILITY_OSK_INPUTTYPE_LATIN_SYMBOL |
+                      PSP_UTILITY_OSK_INPUTTYPE_LATIN_LOWERCASE | PSP_UTILITY_OSK_INPUTTYPE_LATIN_UPPERCASE;
     sData.desc = sDesc;
     sData.intext = sIn;
     sData.outtextlength = PSP_OSK_MAX_CHARS + 1;
@@ -192,8 +183,7 @@ void PSPNativeOskBegin(const unsigned short *desc, const unsigned short *intext,
     PSPNativeMemLog("[OSK] requested limit=%d initial_len=%d", limit, Utf16Len(sIn));
 }
 
-void PSPNativeOskFrameHook(void)
-{
+void PSPNativeOskFrameHook(void) {
     sStateFrames++;
 
     switch (sState) {
@@ -232,22 +222,20 @@ void PSPNativeOskFrameHook(void)
 
         case PSP_UTILITY_DIALOG_NONE:
         default:
-            sAccepted = (sData.result != PSP_UTILITY_OSK_RESULT_CANCELLED)
-                && (sParams.base.result == 0) && sSawVisible;
-            PSPNativeMemLog("[OSK] closed field_result=%d base_result=%08x accepted=%d",
-                sData.result, sParams.base.result, sAccepted);
+            sAccepted = (sData.result != PSP_UTILITY_OSK_RESULT_CANCELLED) && (sParams.base.result == 0) &&
+                        sSawVisible;
+            PSPNativeMemLog("[OSK] closed field_result=%d base_result=%08x accepted=%d", sData.result,
+                            sParams.base.result, sAccepted);
             sState = OSK_DONE;
             break;
         }
 
         if (!sSawVisible) {
             if (sStateFrames == OSK_NO_SHOW_LIMIT) {
-                PSPNativeMemLog("[OSK] never became visible after %u frames; shutting down",
-                    sStateFrames);
+                PSPNativeMemLog("[OSK] never became visible after %u frames; shutting down", sStateFrames);
                 sceUtilityOskShutdownStart();
             } else if (sStateFrames >= OSK_ABANDON_LIMIT) {
-                PSPNativeMemLog("[OSK] abandoned after %u frames; using default name",
-                    sStateFrames);
+                PSPNativeMemLog("[OSK] abandoned after %u frames; using default name", sStateFrames);
                 sAccepted = 0;
                 sState = OSK_DONE;
             }

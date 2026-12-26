@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # soulsilver.sh ROM DEV : build Pokémon SoulSilver for PSP. Reuses the SDK/services built for the shared tree.
 source "$(dirname "$0")/phases.sh"
+game_info soulsilver
 ROM="$1"; DEV="${2:-0}"
-phase_base; phase_generated; refresh_runtime; phase_services; phase_libraries
+phase_base; phase_generated; phase_services; phase_libraries
 C="$T/soulsilver-native-core"; P="$C/nitromain-perf"
 
 F="$T/soulsilver-native-assets/render-fastcompare"
-cp -f "$ROOT"/port/soulsilver-native-assets/render-fastcompare/{Makefile,*.cpp,*.h} "$F/"
-cp -f "$ROOT"/port/native-sound-audio/{Makefile,backend.c,sas_out.c} "$T/native-sound-audio/"
-cp -f "$ROOT/port/soulsilver-native-core/nitromain-perf/ss_layout.h" "$P/"
-cp -f "$ROOT"/port/soulsilver-native-core/nitromain-perf/{frame,main,romfs,ss_memlog,fieldmap_native,input}.c "$P/"
-sed -e "s|@WORK@|$T|g" -e "s|@PSPDEV@|$PSPDEV|g" "$ROOT/port/soulsilver-native-core/nitromain-perf/Makefile" > "$P/Makefile"
 
 if ! done_ soulsilver-prepare; then
   log "Preparing the HeartGold/SoulSilver decompilation"
@@ -39,7 +35,7 @@ if ! done_ soulsilver-game; then
   step ss-menu-sprites bash -c "cd '$T/soulsilver-native-menu-sprites' && make progress.o graphics.o && psp-ar rcs libss-menu-sprites.a progress.o graphics.o"
   step ss-window       bash -c "cd '$T/soulsilver-native-window' && python3 port.py"
   step ss-sound        bash -c "cd '$T/soulsilver-native-sound-helpers' && make helpers.o && psp-ar rcs libss-sound-helpers.a helpers.o"
-  step ss-fade         make -C "$T/soulsilver-native-assets/fade-port/wipe-candidate" libss-native-fade.a
+  step ss-fade         make -C "$T/soulsilver-native-assets/fade-port" libss-native-fade.a
   step ss-wfc          bash -c "cd '$T/soulsilver-native-islands' && make wfc_startup.o && psp-ar rcs libss-wfc-startup.a wfc_startup.o"
   step ss-particles    bash -c "cd '$T/soulsilver-native-particles' && python3 build.py"
   step ss-billboards   bash -c "cd '$T/soulsilver-native-billboards' && python3 build.py && make bootstrap.o"
@@ -67,7 +63,6 @@ sed -e '/^    case START_MENU_STATE_HANDLE_INPUT:/a\        { extern void FullDe
 step ss-menu-layout bash -c "cd '$C' && bash rebuild_game_object.sh src/ss_start_menu.c start_menu.o none"
 step ss-qol          bash -c "cd '$C' && for f in 'src/text.c text.o none' 'src/item.c item.o none' 'src/pokemon.c pokemon.o none' 'src/script_manager.c script_manager.o none' 'src/scrcmd_c.c scrcmd_c.o none' 'src/move.c move.o none' 'src/party_menu_items.c party_menu_items.o none' 'src/field/scrcmd_message.c field__scrcmd_message.o 1'; do bash rebuild_game_object.sh \$f || exit 1; done"
 log "Linking SoulSilver EBOOT (DEV=$DEV)"
-cp -f "$ROOT/port/soulsilver-native-overlays/overlay.c" "$T/soulsilver-native-overlays/overlay.c"
 step ss-layout-overlay make -C "$P" overlay.o
 step ss-network make -C "$T/native-audio-app" ss_wm.o power.o
 cp -f "$T/native-audio-app/"{ss_wm,power}.o "$P/"
@@ -79,6 +74,4 @@ step ss-renderer     bash -c "cd '$F' && make DEV='$DEV' libnative-render-gu2d.a
 cp -f "$F/libnative-render-gu2d.a" "$P/libss-render.a"; cp -f "$F/window_adapter.o" "$P/window_adapter.o"
 rm -f "$P"/{frame,main,osk,ss_memlog,romfs,input,fieldmap_native}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
 step ss-app          make -C "$P" PSP_EBOOT_TITLE="SoulSilver v$(cat "$ROOT/VERSION")" PSP_NATIVE_PROBE_FRAMES=0 PSP_NATIVE_PLAY=1 DEV="$DEV" $(art_args soulsilver "$P")
-OUT=$(dist_dir soulsilver "$DEV" NativeSoulSilver); mkdir -p "$OUT"; cp -f "$P/EBOOT.PBP" "$OUT/EBOOT.PBP"; printf 'display=%s\nlayout=%s\n' "${PSPOKE_DISPLAY:-area}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
-python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-soulsilver.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-soulsilver.json)"
-log "Done: $OUT/EBOOT.PBP"
+finish_build "$P"

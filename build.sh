@@ -21,15 +21,10 @@ while [ $# -gt 0 ]; do case "$1" in
   *) die "unknown option $1";;
 esac; done
 
-# Legacy spellings share the canonical Platinum build and output directory.
-case "$GAME" in fulldex|platinum-wide) GAME=platinum;; esac
-
 case "$GAME" in
   setup) ;;
-  clean) rm -rf "$ROOT/.work" "$ROOT/dist"; log "Removed .work and dist (downloads in .cache kept)"; exit 0;;
-  platinum)   EXPECT=0862ec35b24de5c7e2dcb88c9eea0873110d755c; NAME="Pokémon Platinum (US, Rev 1)";;
-  soulsilver) EXPECT=f8dc38ea20c17541a43b58c5e6d18c1732c7e582; NAME="Pokémon SoulSilver (US)";;
-  *) die "usage: ./build.sh platinum|soulsilver --rom <file.nds> [--dev] [--no-instant-text] [--no-trade-evos] [--no-repel-prompt] [--no-forget-hms] [--no-move-buffs] [--display nearest|bilinear|area|dswide|integer] [--layout fulldex|dual|single]   (or ./build.sh setup, ./build.sh clean)";;
+  clean) rm -rf "$ROOT/.work/tree" "$ROOT/.work/tests" "$ROOT/dist"/{platinum,soulsilver}{,-dev}; log "Removed build and test output. Kept downloads and releases."; exit 0;;
+  *) game_info "$GAME" || die "usage: ./build.sh platinum|soulsilver --rom <file.nds> [--dev] [--no-instant-text] [--no-trade-evos] [--no-repel-prompt] [--no-forget-hms] [--no-move-buffs] [--display nearest|bilinear|area|dswide|integer] [--layout fulldex|dual|single]   (or ./build.sh setup, ./build.sh clean)";;
 esac
 
 if [ "$(uname -s)" = Darwin ]; then

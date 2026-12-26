@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # platinum.sh ROM DEV : build Pokémon Platinum for PSP from pinned upstream sources + pspoke port code + your ROM.
 source "$(dirname "$0")/phases.sh"
+game_info platinum
 ROM="$1"; DEV="${2:-0}"
-phase_base; fill_rom PLATINUM_ROM "$ROM"; phase_generated; refresh_runtime; phase_services; phase_libraries
+phase_base; fill_rom PLATINUM_ROM "$ROM"; phase_generated; phase_services; phase_libraries
 
 if ! done_ platinum-game; then
   log "Compiling Platinum (1023 source files; this takes a few minutes)"
@@ -15,7 +16,7 @@ if ! done_ platinum-game; then
   step ov-internal  bash -c "cd '$O' && python3 internal.py && cp -f libplatinum-overlays.a libplatinum-overlays.a.base"
   step ov-link      bash -c "cd '$O' && python3 gen-link.py"
   # The weakened fx matrix stubs give way to fx_mtx_native.o (battle particles call MTX_Scale43_), as in soulsilver.sh.
-  step g3stack      bash -c "cd '$T/native-audio-app' && cp -f libsdk-filtered.a.base libsdk-filtered.a && python3 sdk-g3stack/rebuild.py && psp-objcopy --weaken-symbol=MTX_Copy33To43_ --weaken-symbol=MTX_Copy33To44_ --weaken-symbol=MTX_Copy43To44_ --weaken-symbol=MTX_Scale33_ --weaken-symbol=MTX_Scale43_ --weaken-symbol=MTX_Scale44_ --weaken-symbol=MTX_Transpose33_ --weaken-symbol=MTX_Transpose43_ --weaken-symbol=MTX_Transpose44_ libsdk-filtered.a"
+  step g3stack      bash -c "cd '$T/native-audio-app' && python3 sdk-g3stack/rebuild.py && psp-objcopy --weaken-symbol=MTX_Copy33To43_ --weaken-symbol=MTX_Copy33To44_ --weaken-symbol=MTX_Copy43To44_ --weaken-symbol=MTX_Scale33_ --weaken-symbol=MTX_Scale43_ --weaken-symbol=MTX_Scale44_ --weaken-symbol=MTX_Transpose33_ --weaken-symbol=MTX_Transpose43_ --weaken-symbol=MTX_Transpose44_ libsdk-filtered.a"
   step tex-redirect bash -c "cd '$T/native-audio-app' && python3 opttex_redirect.py"
   mark platinum-game
 fi
@@ -29,8 +30,7 @@ R="$T/native-stack-render"; A="$T/native-audio-app"
 # Both release and developer builds use the FullDex runtime.
 O="$A/overlays"
 render_flags=("RENDER_EXTRA=${RENDER_EXTRA:-} -DPSPOKE_FULLDEX")
-app_flags=("EXTRA_CFLAGS=${EXTRA_CFLAGS:-} -DPSPOKE_FULLDEX"
-           "G2D_OBJS=fulldex_Animation.o fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o")
+platinum_flags
 title="FullDex Platinum v$(cat "$ROOT/VERSION")"
 step fulldex-g2d python3 "$ROOT/scripts/fulldex-g2d.py" "$T"
 # Apply once per build from the unmodified, generated overlay sources.
@@ -42,20 +42,11 @@ while read -r file; do
   files+=("${file//__//}")
 done < <(sed -n 's|^+++ b/||p' "$ROOT/patches/platinum/fulldex.patch" | sort -u)
 step layout-patch patch -d "$O/source" -p1 -i "$ROOT/patches/platinum/fulldex.patch"
-sed "s|@PSPDEV@|$PSPDEV|g" "$ROOT/port/native-audio-app/overlays/rebuild_obj.py" > "$O/rebuild_obj.py"
 step layout-rebuild python3 "$O/rebuild_obj.py" "${files[@]}"
 cp -f "$T/native-render-opt/native_gpu.o" "$T/native-render-opt/GPU2D_Soft.o" "$R/"
 rm -f "$R"/{render-gu2d,g3_backend,frontend,g3_handler}.o "$R/libnative-render-gu2d.a"
 step plat-renderer make -C "$R" DEV="$DEV" "${render_flags[@]}"
 # Refresh objects with layout-specific diagnostics when switching builds.
-cp -f "$ROOT/port/native-audio-app/"{input,main,memprobe,osk,frame}.c "$A/"
-cp -f "$ROOT/port/native-audio-app/overlays/overlay.c" "$A/overlays/"
-cp -f "$ROOT/port/native-audio-app/services/"romfs.c "$A/services/"
 rm -f "$A"/{frame,gameprof,input,main,memprobe,overlay,romfs}.o "$A/EBOOT.PBP" "$A/native-app.elf" "$A/PARAM.SFO"
 step plat-app      make -C "$A" PSP_EBOOT_TITLE="$title" "${app_flags[@]}" DEV="$DEV" $(art_args platinum "$A")
-OUT=$(dist_dir platinum "$DEV" NativePlatinum)
-mkdir -p "$OUT"
-cp -f "$A/EBOOT.PBP" "$OUT/EBOOT.PBP"
-printf 'display=%s\nlayout=%s\nadhoc=on\npokemon_animations=on\n' "${PSPOKE_DISPLAY:-area}" "${PSPOKE_LAYOUT:-fulldex}" > "$OUT/pspoke.cfg"
-python3 "$ROOT/scripts/check_native_pbp.py" "$OUT/EBOOT.PBP" > "$LOGS/audit-platinum.json" || die "EBOOT failed the PSP loader check (see $LOGS/audit-platinum.json)"
-log "Done: $OUT/EBOOT.PBP"
+finish_build "$A" adhoc=on pokemon_animations=on

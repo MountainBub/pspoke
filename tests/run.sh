@@ -14,39 +14,51 @@ while [ $# -gt 0 ]; do case "$1" in
   --soulsilver-rom) SS_ROM="$2"; shift 2;;
   --platinum-save) PLAT_SAVE="$2"; shift 2;;   # a copy of a save in the overworld (never modified); see tests/README.md
   --quick) QUICK=1; shift;;
-  --only) ONLY=",$2,"; shift 2;;
+  --only)
+    [[ ${2:-} =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "--only requires comma-separated scenario names"
+    ONLY=",$2,"; shift 2;;
   --skip-build) SKIP_BUILD=1; shift;;
   --list) LIST=1; shift;;
   *) die "unknown option $1 (see the top of tests/run.sh)";;
 esac; done
 PPSSPP="${PPSSPP_HEADLESS:-}"
 OUT="$ROOT/.work/tests"; mkdir -p "$OUT"; SUMMARY="$OUT/summary.txt"; : > "$SUMMARY"
-PASSED=0; FAILED=0
+PASSED=0; FAILED=0; SKIPPED=0; RAN=","
 # Lines that mean the game trapped, asserted or lost an overlay. PPSSPP mirrors the game's stdout into run.log.
 TRAPS='FATAL\]|SS-MISSING|SS-OVERLAY\] unsupported|GF_ASSERT|SIGSEGV|invalid input range|LIST-VERIFY\] MISMATCH|[Ii]nvalid address|Jumped to invalid'
 
 result(){ # result PASS|FAIL NAME DETAIL
-  if [ "$1" = PASS ]; then PASSED=$((PASSED+1)); printf '    \033[32mPASS\033[0m %-22s %s\n' "$2" "$3"; else FAILED=$((FAILED+1)); printf '    \033[31mFAIL\033[0m %-22s %s\n' "$2" "$3"; fi
+  if [ "$1" = SKIP ]; then SKIPPED=$((SKIPPED+1)); echo "    SKIP $2 $3"
+  elif [ "$1" = PASS ]; then PASSED=$((PASSED+1)); printf '    \033[32mPASS\033[0m %-22s %s\n' "$2" "$3"; else FAILED=$((FAILED+1)); printf '    \033[31mFAIL\033[0m %-22s %s\n' "$2" "$3"; fi
   echo "$1 $2 $3" >> "$SUMMARY"; }
 want(){ [ -z "$ONLY" ] || [[ "$ONLY" == *",$1,"* ]]; }
 # judge NAME LOG CHECK... : traps=0 and a clean bounded exit, plus optional overlay:<id> / log:<text> checks.
 judge(){ local name=$1 log=$2; shift 2; local why="" n
   n=$(grep -a -c -E "$TRAPS" "$log" || true); [ "$n" = 0 ] || why="$why traps=$n"
-  if [[ " $* " == *" exit:quit "* ]]; then grep -a -q '\[QUIT\] L+R+SELECT' "$log" || why="$why no-quit"
-  else grep -a -q 'clean bounded probe exit' "$log" || why="$why no-clean-exit"; fi
+  RAN="$RAN$name,"
+  grep -a -q 'clean bounded probe exit' "$log" || why="$why no-clean-exit"
   for c in "$@"; do case "$c" in
     overlay:*) grep -a -q -E "SS-OVERLAY\] native load id=${c#overlay:}([^0-9]|$)" "$log" || why="$why missing-overlay-${c#overlay:}";;
     log:*) grep -a -q -F -- "${c#log:}" "$log" || why="$why missing-log:'${c#log:}'";;
-    exit:quit) ;;
+    no-quit) if grep -a -qF "[QUIT]" "$log"; then why="$why premature-quit"; fi ;;
     belts:*) python3 "$ROOT/tests/platinum/count_belt_pixels.py" "$OUT/$name.png" >/dev/null || why="$why belts-not-drawn";;
   esac; done
   local fps; fps=$(grep -a -o 'average_fps=[0-9.]*' "$log" | tail -1 | cut -d= -f2 || true); [ -z "$fps" ] || fps="emulator fps $fps"
   if [ -z "$why" ]; then result PASS "$name" "$fps"; else result FAIL "$name" "${why# } (see .work/tests/$name.log and .png)"; fi; }
-# keep_run NAME APPDIR : move the newest probe run's log and screenshot into .work/tests and delete the run.
-keep_run(){ local r; r=$(ls -td "$2"/runs/2*/ 2>/dev/null | head -1) || true
-  [ -n "$r" ] || { : > "$OUT/$1.log"; return; }
-  cp -f "$r/run.log" "$OUT/$1.log"; cp -f "$r/screen.png" "$OUT/$1.png" 2>/dev/null || true
-  cat "$r"/memstick/PSP/GAME/*/native-memlog.txt >> "$OUT/$1.log" 2>/dev/null || true; rm -rf "$r"; }
+# Only accept the directory reported by this invocation.
+keep_run(){
+  local r
+  r=$(head -1 "$OUT/$1.probe.txt")
+  rm -f "$OUT/$1.png"
+  if [[ "$r" != "$2"/runs/2* || ! -f "$r/run.log" ]]; then
+    result FAIL "$1" "missing run log"
+    return 1
+  fi
+  cp -f "$r/run.log" "$OUT/$1.log"
+  cp -f "$r/screen.png" "$OUT/$1.png" 2>/dev/null || true
+  cat "$r"/memstick/PSP/GAME/*/native-memlog.txt >> "$OUT/$1.log" 2>/dev/null || true
+  if [[ "${r##*/}" =~ ^[0-9]+T[0-9]+Z$ && "${r%/*}" = "$2/runs" ]]; then rm -rf "$r"; fi
+}
 
 ### SoulSilver ###############################################################################################
 P="$T/soulsilver-native-core/nitromain-perf"
@@ -62,8 +74,8 @@ ss_build(){ local tag=$1; shift; [ "$SS_BUILT" = "$tag" ] && return
 ss_case(){ local name=$1 fx=$2 in=$3 extra=$4; shift 4; want "$name" || return 0
   local frames=$(( $(tail -1 "$P/$in" | awk '{print $1}') + extra ))
   (cd "$P" && python3 run_probe.py --rom "$SS_ROM" --ppsspp "$PPSSPP" --input-script "$in" --fixture "runs/fixtures/$fx.sav" \
-     --frames "$frames" --seconds 600) > "$OUT/$name.probe.txt" 2>&1 || true
-  keep_run "$name" "$P"; judge "$name" "$OUT/$name.log" "$@"; }
+     --frames "$frames" --seconds 600) > "$OUT/$name.probe.txt" 2>&1 || { result FAIL "$name" "probe failed, see $OUT/$name.probe.txt"; return 0; }
+  keep_run "$name" "$P" || return 0; judge "$name" "$OUT/$name.log" "$@"; }
 ss_group_wanted(){ for n in "$@"; do want "$n" && return 0; done; return 1; }
 
 ss_tests(){
@@ -152,22 +164,23 @@ A="$T/native-audio-app"
 # such as WARP_TO=<map>,<x>,<z> (see port/native-audio-app/diag_warp.c).
 plat_build(){ local tag=$1 frames=$2 script=${3:-}; shift 2; [ $# -gt 0 ] && shift; local cf="-DPSP_NATIVE_PROBE_FRAMES=$frames"
   [ -z "$script" ] || cf="$cf -DPSP_NATIVE_SCRIPTED_INPUT -DPSP_NATIVE_INPUT_SCRIPT=\\\"$ROOT/tests/platinum/$script\\\""
+  platinum_flags "$cf"
   printf '    %-28s' "relink platinum ($tag)"
   if (cd "$A" && rm -f frame.o input.o osk.o naming_osk.o main.o diag_warp.o native-app.elf native-app.prx EBOOT.PBP PARAM.SFO \
-      && make DEV=0 "$@" EXTRA_CFLAGS="$cf") > "$OUT/build-platinum-$tag.log" 2>&1; then echo ok
-  else echo "FAILED (see .work/tests/build-platinum-$1.log)"; tail -5 "$OUT/build-platinum-$1.log"; exit 1; fi; }
+      && make DEV=0 "$@" "${app_flags[@]}") > "$OUT/build-platinum-$tag.log" 2>&1; then echo ok
+  else echo "FAILED (see .work/tests/build-platinum-$tag.log)"; tail -5 "$OUT/build-platinum-$tag.log"; exit 1; fi; }
 # plat_case NAME FRAMES SCRIPT SAVE MAKEVARS... : relink, run, judge (the CHECKS are taken from PLAT_CHECKS).
 plat_case(){ local name=$1 frames=$2 script=$3 save=$4; shift 4; want "$name" || return 0
   plat_build "$name" "$frames" "$script" "$@"
-  (cd "$A" && python3 run_probe.py --rom "$PLAT_ROM" --ppsspp "$PPSSPP" --seconds 600 ${save:+--save "$save"}) > "$OUT/$name.probe.txt" 2>&1 || true
-  keep_run "$name" "$A"; judge "$name" "$OUT/$name.log" "${PLAT_CHECKS[@]}"; }
+  (cd "$A" && python3 run_probe.py --rom "$PLAT_ROM" --ppsspp "$PPSSPP" --seconds 600 ${save:+--save "$save"}) > "$OUT/$name.probe.txt" 2>&1 || { result FAIL "$name" "probe failed, see $OUT/$name.probe.txt"; return 0; }
+  keep_run "$name" "$A" || return 0; judge "$name" "$OUT/$name.log" "${PLAT_CHECKS[@]}"; }
 plat_tests(){
   cp -f "$ROOT/port/native-audio-app/run_probe.py" "$A/"
-  PLAT_CHECKS=("log:[AUDIO-SAS] ready: sceSasCore")
+  PLAT_CHECKS=("log:[AUDIO-SAS] ready: PCM")
   plat_case boot 1800 "" ""   # blank save: title, intro and the first prompt; 60 s of game time
   [ "$QUICK" = 1 ] && return
-  # L+R+SELECT on the title screen quits to the PSP menu (issue #16: the handler was never called).
-  PLAT_CHECKS=("exit:quit")
+  # FullDex reserves exit for HOME. The old combo must reach the frame bound.
+  PLAT_CHECKS=("no-quit")
   plat_case quit-combo 4000 quit-combo.h ""
   # SELECT+SQUARE toggles 2x fast-forward (VBlank deadlines at 120 Hz); the game must keep running to the bound.
   PLAT_CHECKS=("log:[FF] fast-forward on (2x)")
@@ -220,13 +233,17 @@ plat_tests(){
     # entry's (void *)MENU_CANCEL "callback".
     PLAT_CHECKS=("log:[DIAG] give item 93 x1: added")
     plat_case move-relearner 4100 move-relearner.h "$PLAT_SAVE" WARP_TO=129,8,5,0 GIVE_ITEM=93:1
-    PLAT_CHECKS=("log:[AUDIO-SAS] ready: sceSasCore")
+    PLAT_CHECKS=("log:[AUDIO-SAS] ready: PCM")
     plat_case start-menu-exit 2200 start-menu-exit.h "$PLAT_SAVE"
     # Fly from Oreburgh to Jubilife. One frame of the take-off cut-in overflows the OAM buffer (132 of 124 sprites);
     # retail drops the extra sprites, the kept assert in render_oam.c crashed.
     PLAT_CHECKS=("log:[DIAG] teach move 19 to party slot 0" "log:[DIAG] all badges")
     plat_case fly 4400 fly.h "$PLAT_SAVE" WARP_TO=45,302,775 TEACH_MOVE=0:19 ALL_BADGES=1
-  else result PASS oreburgh-belts floaroma-gate underground sing-double move-relearner start-menu-exit fly "skipped (needs --platinum-save, see tests/README.md)"; fi
+  else
+    for scenario in oreburgh-belts floaroma-gate underground sing-double move-relearner start-menu-exit fly; do
+      if want "$scenario"; then result SKIP "$scenario" "needs --platinum-save"; fi
+    done
+  fi
 }
 
 ### main #####################################################################################################
@@ -241,16 +258,41 @@ exit 0; fi
 [ -n "$PLAT_ROM$SS_ROM" ] || die "pass --platinum-rom and/or --soulsilver-rom (see tests/README.md)"
 if [ -n "$PPSSPP" ]; then [ -x "$PPSSPP" ] || die "PPSSPP_HEADLESS=$PPSSPP is not an executable"; PPSSPP="$(cd "$(dirname "$PPSSPP")" && pwd)/$(basename "$PPSSPP")"
 else echo "PPSSPP_HEADLESS is not set: building and auditing only (see tests/README.md for the emulator scenarios)"; fi
+if [ -z "$PPSSPP" ] && [ "$SKIP_BUILD$QUICK$ONLY" != 00 ]; then
+  die "--skip-build, --quick and --only require PPSSPP_HEADLESS"
+fi
+absolute_file(){
+  [ -f "$1" ] || die "File not found: $1"
+  printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"
+}
+if [ -n "$PLAT_SAVE" ]; then PLAT_SAVE=$(absolute_file "$PLAT_SAVE"); fi
 for game in platinum soulsilver; do
   rom=$PLAT_ROM; [ $game = soulsilver ] && rom=$SS_ROM; [ -n "$rom" ] || continue
-  if [ "$SKIP_BUILD" = 1 ]; then [ -d "$T" ] || die "--skip-build needs an existing .work tree"; result PASS "build-$game" "skipped (--skip-build)"
+  rom=$(absolute_file "$rom")
+  game_info "$game" || die "Unsupported game: $game"
+  [ "$(sha1 "$rom")" = "$EXPECT" ] || die "Invalid $game ROM"
+  if [ "$game" = platinum ]; then PLAT_ROM=$rom; app=$A
+  else SS_ROM=$rom; app=$P; fi
+  if [ "$SKIP_BUILD" = 1 ]; then
+    [ -d "$app" ] && done_ "$game-game" || die "--skip-build requires an existing $game build"
+    inputs=$(build_inputs)
+    [ "$(cat "$WORK/.inputs" 2>/dev/null)" = "$inputs" ] || die "Sources changed. Run without --skip-build."
+    result SKIP "build-$game" "--skip-build"
   elif "$ROOT/build.sh" $game --rom "$rom" > "$OUT/build-$game.log" 2>&1; then result PASS "build-$game" "EBOOT built, loader audit passed"
   else result FAIL "build-$game" "see .work/tests/build-$game.log"; tail -5 "$OUT/build-$game.log"; continue; fi
-  [ -n "$PPSSPP" ] || continue
+  if [ -z "$PPSSPP" ]; then result SKIP "replay-$game" "PPSSPP_HEADLESS unset"; continue; fi
+  cp "$ROOT/dist/$game/$DIR/pspoke.cfg" "$app/pspoke.cfg"
   log "Replaying $game scenarios in headless PPSSPP"
   if [ $game = platinum ]; then plat_tests; else ss_tests; fi
   # Put the shipping link back so dist/ and .work hold what ./build.sh produces (fast: every phase is stamped).
   "$ROOT/build.sh" $game --rom "$rom" > "$OUT/restore-$game.log" 2>&1 || result FAIL "restore-$game" "see .work/tests/restore-$game.log"
 done
-echo; echo "$PASSED passed, $FAILED failed (details: .work/tests/summary.txt, logs and screenshots in .work/tests/)"
+if [ -n "$ONLY" ]; then
+  IFS=, read -ra requested <<< "$ONLY"
+  for name in "${requested[@]}"; do
+    if [ -n "$name" ] && [[ "$RAN" != *",$name,"* ]]; then result FAIL "$name" "requested scenario did not run"; fi
+  done
+fi
+if [ -n "$PPSSPP" ] && [ "$RAN" = "," ]; then result FAIL replay "no scenarios completed"; fi
+echo; echo "$PASSED passed, $SKIPPED skipped, $FAILED failed (details: .work/tests/summary.txt, logs and screenshots in .work/tests/)"
 [ "$FAILED" = 0 ]

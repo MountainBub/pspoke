@@ -77,38 +77,37 @@ typedef struct CharMapEntry {
 } CharMapEntry;
 
 static const CharMapEntry sCharMap[] = {
-    { CHAR_SPACE, ' ' },
-    { CHAR_COMMA, ',' },
-    { CHAR_PERIOD, '.' },
-    { CHAR_COLON, ':' },
-    { CHAR_SEMICOLON, ';' },
-    { CHAR_EXCLAMATION, '!' },
-    { CHAR_QUESTION, '?' },
-    { CHAR_DOUBLE_QUOTE_OPEN, '"' },
-    { CHAR_DOUBLE_QUOTE_CLOSE, 0x201D },
-    { CHAR_SINGLE_QUOTE_CLOSE, '\'' },
-    { CHAR_SINGLE_QUOTE_OPEN, 0x2018 },
-    { CHAR_PAREN_OPEN, '(' },
-    { CHAR_PAREN_CLOSE, ')' },
-    { CHAR_TILDE, '~' },
-    { CHAR_AT_SIGN, '@' },
-    { CHAR_HASH, '#' },
-    { CHAR_PERCENT, '%' },
-    { CHAR_PLUS, '+' },
-    { CHAR_MINUS, '-' },
-    { CHAR_ASTERISK, '*' },
-    { CHAR_SLASH, '/' },
-    { CHAR_EQUALS, '=' },
-    { CHAR_DOT, 0x00B7 },
-    { CHAR_ELLIPSIS, 0x2026 },
-    { CHAR_MALE, 0x2642 },
-    { CHAR_FEMALE, 0x2640 },
+    {CHAR_SPACE, ' '},
+    {CHAR_COMMA, ','},
+    {CHAR_PERIOD, '.'},
+    {CHAR_COLON, ':'},
+    {CHAR_SEMICOLON, ';'},
+    {CHAR_EXCLAMATION, '!'},
+    {CHAR_QUESTION, '?'},
+    {CHAR_DOUBLE_QUOTE_OPEN, '"'},
+    {CHAR_DOUBLE_QUOTE_CLOSE, 0x201D},
+    {CHAR_SINGLE_QUOTE_CLOSE, '\''},
+    {CHAR_SINGLE_QUOTE_OPEN, 0x2018},
+    {CHAR_PAREN_OPEN, '('},
+    {CHAR_PAREN_CLOSE, ')'},
+    {CHAR_TILDE, '~'},
+    {CHAR_AT_SIGN, '@'},
+    {CHAR_HASH, '#'},
+    {CHAR_PERCENT, '%'},
+    {CHAR_PLUS, '+'},
+    {CHAR_MINUS, '-'},
+    {CHAR_ASTERISK, '*'},
+    {CHAR_SLASH, '/'},
+    {CHAR_EQUALS, '='},
+    {CHAR_DOT, 0x00B7},
+    {CHAR_ELLIPSIS, 0x2026},
+    {CHAR_MALE, 0x2642},
+    {CHAR_FEMALE, 0x2640},
 };
 
 /* Returns CHAR_EOS for anything the DS keyboard has no key for; callers drop
  * those characters. */
-static charcode_t UnicodeToCharCode(unsigned short uc)
-{
+static charcode_t UnicodeToCharCode(unsigned short uc) {
     u32 i;
 
     if (uc >= '0' && uc <= '9') {
@@ -131,8 +130,7 @@ static charcode_t UnicodeToCharCode(unsigned short uc)
 }
 
 /* Returns 0 for anything with no Unicode equivalent; callers drop those. */
-static unsigned short CharCodeToUnicode(charcode_t cc)
-{
+static unsigned short CharCodeToUnicode(charcode_t cc) {
     u32 i;
 
     if (cc >= CHAR_0 && cc <= CHAR_9) {
@@ -156,8 +154,7 @@ static unsigned short CharCodeToUnicode(charcode_t cc)
 
 /* ------------------------------------------------------------ prompt text */
 
-static const char *PromptForType(enum NamingScreenType type)
-{
+static const char *PromptForType(enum NamingScreenType type) {
     switch (type) {
     case NAMING_SCREEN_TYPE_PLAYER:
         return "Your name?";
@@ -190,8 +187,7 @@ typedef struct OskNamingApp {
  * nested (the game runs at most one naming application at a time). */
 static int sPendingHeapID = HEAP_ID_APPLICATION;
 
-static BOOL OskNaming_Init(ApplicationManager *appMan, int *state)
-{
+static BOOL OskNaming_Init(ApplicationManager *appMan, int *state) {
     NamingScreenArgs *args = (NamingScreenArgs *)ApplicationManager_Args(appMan);
     OskNamingApp *app = ApplicationManager_NewData(appMan, sizeof(OskNamingApp), sPendingHeapID);
     unsigned short desc[64];
@@ -233,15 +229,14 @@ static BOOL OskNaming_Init(ApplicationManager *appMan, int *state)
     }
     intext[n] = 0;
 
-    PSPNativeMemLog("[OSK] naming type=%d maxChars=%d initial=%d chars (heap %d)",
-        (int)args->type, app->maxChars, n, app->heapID);
+    PSPNativeMemLog("[OSK] naming type=%d maxChars=%d initial=%d chars (heap %d)", (int)args->type,
+                    app->maxChars, n, app->heapID);
 
     PSPNativeOskBegin(desc, intext, app->maxChars);
     return TRUE;
 }
 
-static BOOL OskNaming_Main(ApplicationManager *appMan, int *state)
-{
+static BOOL OskNaming_Main(ApplicationManager *appMan, int *state) {
     (void)appMan;
     (void)state;
     return PSPNativeOskFinished() ? TRUE : FALSE;
@@ -253,14 +248,10 @@ static BOOL OskNaming_Main(ApplicationManager *appMan, int *state)
  * NamingScreen struct: a random generic name for the player and the rival,
  * NAMING_SCREEN_CODE_NO_INPUT for every other context (which tells the caller
  * to keep whatever name it already had). */
-static void UseDefaultName(NamingScreenArgs *args, int heapID)
-{
+static void UseDefaultName(NamingScreenArgs *args, int heapID) {
     if (args->type == NAMING_SCREEN_TYPE_PLAYER || args->type == NAMING_SCREEN_TYPE_RIVAL) {
-        MessageLoader *loader = MessageLoader_Init(
-            MSG_LOADER_LOAD_ON_DEMAND,
-            NARC_INDEX_MSGDATA__PL_MSG,
-            TEXT_BANK_GENERIC_NAMES,
-            heapID);
+        MessageLoader *loader = MessageLoader_Init(MSG_LOADER_LOAD_ON_DEMAND, NARC_INDEX_MSGDATA__PL_MSG,
+                                                   TEXT_BANK_GENERIC_NAMES, heapID);
         String *string;
         u32 entry;
 
@@ -287,8 +278,7 @@ static void UseDefaultName(NamingScreenArgs *args, int heapID)
 
 #undef RANDOM_NAME
 
-static BOOL IsAllSpaces(const charcode_t *raw)
-{
+static BOOL IsAllSpaces(const charcode_t *raw) {
     int i;
 
     for (i = 0; raw[i] != CHAR_EOS; i++) {
@@ -300,8 +290,7 @@ static BOOL IsAllSpaces(const charcode_t *raw)
     return TRUE;
 }
 
-static BOOL OskNaming_Exit(ApplicationManager *appMan, int *state)
-{
+static BOOL OskNaming_Exit(ApplicationManager *appMan, int *state) {
     NamingScreenArgs *args = (NamingScreenArgs *)ApplicationManager_Args(appMan);
     OskNamingApp *app = (OskNamingApp *)ApplicationManager_Data(appMan);
     charcode_t entry[OSK_NAME_CAP + 1];
@@ -326,9 +315,7 @@ static BOOL OskNaming_Exit(ApplicationManager *appMan, int *state)
 
     /* Same three rejections the DS screen applies in NamingScreen_Exit:
      * nothing typed, identical to the string we started with, or only spaces. */
-    if (n == 0
-        || CharCode_Compare(entry, app->initialRaw) == 0
-        || IsAllSpaces(entry)) {
+    if (n == 0 || CharCode_Compare(entry, app->initialRaw) == 0 || IsAllSpaces(entry)) {
         UseDefaultName(args, heapID);
     } else {
         CharCode_Copy(args->nameInputRaw, entry);
@@ -351,8 +338,7 @@ const ApplicationManagerTemplate gPSPNativeOskNamingTemplate = {
 /* Called by __wrap_ApplicationManager_New. Returns the template to construct
  * instead of the DS naming screen, and records the heap the caller chose so the
  * substitute allocates out of the same place the real screen's args live. */
-const void *PSPNativeNamingOskTemplate(int heapID)
-{
+const void *PSPNativeNamingOskTemplate(int heapID) {
     sPendingHeapID = heapID;
     return &gPSPNativeOskNamingTemplate;
 }

@@ -283,6 +283,15 @@ typedef struct {
     u8 unk_387;
 } UnkStruct_02012290;
 
+int SSFade_CopyWindowRows(const ScreenFade *fade,unsigned char rows[192])
+{
+    if(fade->type!=5 && fade->type!=8 && fade->type!=9)return -1;
+    if(!fade->data || (fade->state!=FADE_ACTIVE && fade->state!=FADE_CLEANUP))return -1;
+    const UnkStruct_020120D4 *work=fade->data;
+    memcpy(rows,work->unk_00.unk_00[0].unk_C0,192);
+    return 1;
+}
+
 static fx32 sub_020100E0(int param0);
 static int sub_020100FC(int param0, int param1);
 static void sub_02010124(int param0, int *param1, int param2, int param3);

@@ -46,7 +46,7 @@ with (run / 'run.log').open('w') as log:
         status = 'host timeout'
 after = {'returncode': status, 'rom_sha256': digest(rom), 'fixture_sha256': digest(save), 'fixture_bytes': save.stat().st_size, 'marker_sha256': digest(marker)}
 (run / 'after.json').write_text(json.dumps(after, indent=2) + '\n')
-print(run)
+print(run, flush=True)
 if after['rom_sha256'] != before['rom_sha256'] or after['marker_sha256'] != before['marker_sha256']:
     raise SystemExit('FAIL: ROM or unrelated marker changed')
 if after['fixture_bytes'] != 512 * 1024:
@@ -56,3 +56,6 @@ print('Execution return code:', status, '(does not by itself establish game boot
 for line in (run / 'run.log').read_text(errors='replace').splitlines():
     if 'stdout:' in line:
         print(line)
+
+if status != 0:
+    raise SystemExit(f'Emulator failed: {status}')

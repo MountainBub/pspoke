@@ -21,30 +21,43 @@ static inline PSPokeConfig PSPokeReadConfig(FILE *file, int singleDefault) {
     while (file && fgets(line, sizeof line, file)) {
         line[strcspn(line, "\r\n")] = 0;
         char *value = strchr(line, '=');
-        if (!value) continue;
+        if (!value)
+            continue;
         *value++ = 0;
         if (!strcmp(line, "display")) {
-            cfg.display = !strcmp(value, "bilinear") ? 1 : !strcmp(value, "integer") ? 2 :
-                          !strcmp(value, "dswide") ? 3 : !strcmp(value, "area") ? 4 : 0;
+            cfg.display = !strcmp(value, "bilinear")  ? 1
+                          : !strcmp(value, "integer") ? 2
+                          : !strcmp(value, "dswide")  ? 3
+                          : !strcmp(value, "area")    ? 4
+                                                      : 0;
         } else if (!strcmp(line, "layout")) {
             cfg.wideField = !strcmp(value, "fulldex") || !strcmp(value, "wide");
             cfg.single = !strcmp(value, "single") || cfg.wideField;
         } else if (!strcmp(line, "sharpness")) {
             char *end;
             long v = strtol(value, &end, 10);
-            if (end != value && !*end && v >= 0 && v <= 100) cfg.sharpness = (int)v;
+            if (end != value && !*end && v >= 0 && v <= 100)
+                cfg.sharpness = (int)v;
         } else if (!strcmp(line, "keyboard")) {
             cfg.keyboard = !strcmp(value, "psp") ? 1 : !strcmp(value, "software") ? 2 : 0;
         } else if (!strcmp(line, "audio")) {
-            if (!strcmp(value, "sas")) cfg.pcm = 0;
-            if (!strcmp(value, "pcm")) cfg.pcm = 1;
+            if (!strcmp(value, "sas"))
+                cfg.pcm = 0;
+            if (!strcmp(value, "pcm"))
+                cfg.pcm = 1;
         } else if (!strcmp(line, "adhoc")) {
-            if (!strcmp(value, "off")) cfg.wireless = 0;
-            if (!strcmp(value, "on")) cfg.wireless = 1;
-            if (!strcmp(value, "local1")) cfg.wireless = 2;
-            if (!strcmp(value, "local2")) cfg.wireless = 3;
-        } else if (!strcmp(line, "pokemon_animations")) cfg.animations = strcmp(value, "off") != 0;
-        else if (!strcmp(line, "trade_animation")) cfg.tradeAnimation = strcmp(value, "off") != 0;
+            if (!strcmp(value, "off"))
+                cfg.wireless = 0;
+            if (!strcmp(value, "on"))
+                cfg.wireless = 1;
+            if (!strcmp(value, "local1"))
+                cfg.wireless = 2;
+            if (!strcmp(value, "local2"))
+                cfg.wireless = 3;
+        } else if (!strcmp(line, "pokemon_animations"))
+            cfg.animations = strcmp(value, "off") != 0;
+        else if (!strcmp(line, "trade_animation"))
+            cfg.tradeAnimation = strcmp(value, "off") != 0;
     }
     return cfg;
 }
@@ -52,6 +65,7 @@ static inline PSPokeConfig PSPokeReadConfig(FILE *file, int singleDefault) {
 static inline PSPokeConfig PSPokeLoadConfig(int singleDefault) {
     FILE *file = fopen("pspoke.cfg", "r");
     PSPokeConfig cfg = PSPokeReadConfig(file, singleDefault);
-    if (file) fclose(file);
+    if (file)
+        fclose(file);
     return cfg;
 }

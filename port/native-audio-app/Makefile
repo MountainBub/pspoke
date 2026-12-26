@@ -1,5 +1,5 @@
 TARGET = native-app
-OBJS = sas_out.o vram_dirty.o stackprobe.o ctrdg_absent.o search_disabled.o wm_absent.o fx_mtx_native.o cadence.o sdl_threads.o power.o audio_bank.o audio_loader.o audio_out.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o mic_pm.o os_sync.o offline.o gx_dma.o frame.o owner_lock.o threads.o alarms.o overlay.o main.o config.o platform.o input.o romfs.o backup.o backing.o graphics_registers.o trainer_ai.o mi_memory.o mi_dma.o memprobe.o osk.o naming_osk.o
+OBJS = fulldex_sas_out.o vram_dirty.o stackprobe.o ctrdg_absent.o search_disabled.o wm_absent.o fx_mtx_native.o cadence.o sdl_threads.o power.o audio_bank.o audio_loader.o audio_out.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o mic_pm.o os_sync.o offline.o gx_dma.o frame.o owner_lock.o threads.o alarms.o overlay.o main.o config.o platform.o input.o romfs.o backup.o backing.o graphics_registers.o trainer_ai.o mi_memory.o mi_dma.o memprobe.o osk.o naming_osk.o
 INCDIR = ../native-audio-probe/include overlays/include ../native-graphics/libntr/libraries/mi/src ../native-backup-probe/include ../native-fonts/include ../native-input/include ../native-startup/include ../native-probe/backing/include ../native-graphics/alias-proof/include ../native-probe/generated ../native-probe/pokeplatinum/include ../native-probe/libntrsystem/include ../native-graphics/libntr/include
 CFLAGS = -DPM_KEEP_ASSERTS -O2 -G0 -std=gnu99 -DSDL_MAIN_HANDLED -DSDK_PORT -DSDK_X86 -DSDK_BUILD_PSP -DSDK_VERSION_MAJOR=4 -DSDK_TS -DSDK_4M -DSDK_FINALROM -DNNS_FINALROM -DPOKEPLATINUM_GENERATED_ENUM -ffunction-sections -fdata-sections -include ../native-probe/pokeplatinum/include/pch/global_pch.h
 # printf is invisible on real hardware, so every build that goes on a card
@@ -13,9 +13,6 @@ CFLAGS += -DPSP_NATIVE_DEV
 GAME_PROF ?= 1
 endif
 CFLAGS += $(EXTRA_CFLAGS)
-ifneq ($(filter -DPSPOKE_FULLDEX,$(EXTRA_CFLAGS)),)
-OBJS := $(subst sas_out.o,fulldex_sas_out.o,$(OBJS))
-endif
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 RENDER_LIB ?= ../native-stack-render/libnative-render-gu2d.a
 LIBS = $(RENDER_LIB) $(G2D_OBJS) -Wl,--start-group overlays/libplatinum-overlays.a overlays/libinternal-overlays.a ../native-probe/libnetwork-probe.a libsdk-filtered.a -Wl,--end-group -lstdc++ -lpsputility -lpsprtc -lpspwlan -lpspnet_adhocctl -lpspnet_adhoc -lpspnet -lpspgu -lpsppower -lpspaudio -lpspsascore -lpspdebug -lpthread -lm
@@ -154,9 +151,6 @@ audio_engine.o: ../native-audio-sound/audio_engine.o
 	/bin/cp -f $< $@
 fulldex_sas_out.o: ../native-audio-sound/sas_out.c ../shared/config.h
 	$(CC) $(CFLAGS) -DPSP_NATIVE_SAS -c $< -o $@
-
-sas_out.o: ../native-audio-sound/sas_out.o
-	/bin/cp -f $< $@
 
 mic_pm.o: ../native-audio-sound/mic_pm.o
 	/bin/cp -f $< $@

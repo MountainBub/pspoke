@@ -10,17 +10,29 @@
 #define PSP_NATIVE_MEMLOG 0
 #endif
 static int started;
-void PSPNativeMemLog(const char *fmt, ...){
- char line[400]; va_list ap; va_start(ap,fmt); vsnprintf(line,sizeof line,fmt,ap); va_end(ap);
- printf("%s\n",line);
+void PSPNativeMemLog(const char *fmt, ...) {
+    char line[400];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    printf("%s\n", line);
 #if PSP_NATIVE_MEMLOG
- SceUID fd=sceIoOpen("native-memlog.txt",started?(PSP_O_WRONLY|PSP_O_APPEND):(PSP_O_WRONLY|PSP_O_CREAT|PSP_O_TRUNC),0777);
- if(fd>=0){started=1;sceIoWrite(fd,line,strlen(line));sceIoWrite(fd,"\n",1);sceIoClose(fd);}
+    SceUID fd =
+        sceIoOpen("native-memlog.txt",
+                  started ? (PSP_O_WRONLY | PSP_O_APPEND) : (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC), 0777);
+    if (fd >= 0) {
+        started = 1;
+        sceIoWrite(fd, line, strlen(line));
+        sceIoWrite(fd, "\n", 1);
+        sceIoClose(fd);
+    }
 #endif
 }
 
-void PSPNativeFatal(const char *message){
- PSPNativeMemLog("[FATAL] %s",message);
- sceKernelExitGame();
- for(;;)sceKernelSleepThread();
+void PSPNativeFatal(const char *message) {
+    PSPNativeMemLog("[FATAL] %s", message);
+    sceKernelExitGame();
+    for (;;)
+        sceKernelSleepThread();
 }

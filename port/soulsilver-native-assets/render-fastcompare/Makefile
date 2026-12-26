@@ -21,16 +21,16 @@ g3_backend.o: $(SHARED)/g3_backend.cpp
 g3_handler.o: $(SHARED)/g3_handler.cpp
 render-gu2d.o: render-gu2d.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
-g3_backend.o: g3_backend.cpp texture_cache.h texture_equal.h g3_vtx.h g3_listcache.h
+g3_backend.o: g3_backend.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
-frontend.o: frontend.cpp g3_vtx.h g3_listcache.h
+frontend.o: frontend.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 libnative-render-gu2d.a: render-gu2d.o g3_backend.o frontend.o native_gpu.o GPU2D_Soft.o g3_handler.o
 	$(AR) rcs $@ $^
 clean:
 	rm -f render-gu2d.o g3_backend.o frontend.o libnative-render-gu2d.a
 
-g3_handler.o: g3_handler.cpp g3_vtx.h g3_listcache.h
+g3_handler.o: g3_handler.cpp
 	$(CXX) $(CXXFLAGS) -O3 -c $< -o $@
 
 window_adapter.o: window_adapter.c native_window_rows.h

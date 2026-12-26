@@ -12,22 +12,50 @@
 extern unsigned char s_HW_LCDC_VRAM[];
 enum { kVramBytes = 0xA4000, kVramPages = kVramBytes >> 12 };
 unsigned PSPNativeVramGen = 1, PSPNativeVramPageGen[kVramPages], PSPNativeVramDirtyCalls;
-static void Dirty(const void *p, size_t n)
-{
+static void Dirty(const void *p, size_t n) {
     uintptr_t base = (uintptr_t)s_HW_LCDC_VRAM, a = (uintptr_t)p;
-    if (!n || a >= base + kVramBytes || a + n <= base) return;
+    if (!n || a >= base + kVramBytes || a + n <= base)
+        return;
     size_t lo = a < base ? 0 : a - base, hi = a + n - base;
-    if (hi > kVramBytes) hi = kVramBytes;
+    if (hi > kVramBytes)
+        hi = kVramBytes;
     unsigned g = ++PSPNativeVramGen;
-    for (size_t pg = lo >> 12; pg <= (hi - 1) >> 12; pg++) PSPNativeVramPageGen[pg] = g;
+    for (size_t pg = lo >> 12; pg <= (hi - 1) >> 12; pg++)
+        PSPNativeVramPageGen[pg] = g;
     PSPNativeVramDirtyCalls++;
 }
-void PSPNativeVramDirty(const void *p, u32 n) { Dirty(p, n); }
+void PSPNativeVramDirty(const void *p, u32 n) {
+    Dirty(p, n);
+}
 /* MI prototypes come from the force-included SDK pch (global_pch.h). */
-void *PSPNativeVramW_memset(void *d, int c, size_t n) { Dirty(d, n); memset(d, c, n); Dirty(d, n); return d; }
-void PSPNativeVramW_MIi_CpuCopy32(const void *s, void *d, u32 n) { Dirty(d, n); MIi_CpuCopy32(s, d, n); Dirty(d, n); }
-void PSPNativeVramW_MIi_CpuCopy16(const void *s, void *d, u32 n) { Dirty(d, n); MIi_CpuCopy16(s, d, n); Dirty(d, n); }
-void PSPNativeVramW_MI_DmaCopy32(u32 id, const void *s, void *d, u32 n) { Dirty(d, n); MI_DmaCopy32(id, s, d, n); Dirty(d, n); }
-void PSPNativeVramW_MI_DmaCopy16(u32 id, const void *s, void *d, u32 n) { Dirty(d, n); MI_DmaCopy16(id, s, d, n); Dirty(d, n); }
-void PSPNativeVramW_MI_DmaCopy32Async(u32 id, const void *s, void *d, u32 n, MIDmaCallback cb, void *arg)
-{ Dirty(d, n); MI_DmaCopy32Async(id, s, d, n, cb, arg); Dirty(d, n); }
+void *PSPNativeVramW_memset(void *d, int c, size_t n) {
+    Dirty(d, n);
+    memset(d, c, n);
+    Dirty(d, n);
+    return d;
+}
+void PSPNativeVramW_MIi_CpuCopy32(const void *s, void *d, u32 n) {
+    Dirty(d, n);
+    MIi_CpuCopy32(s, d, n);
+    Dirty(d, n);
+}
+void PSPNativeVramW_MIi_CpuCopy16(const void *s, void *d, u32 n) {
+    Dirty(d, n);
+    MIi_CpuCopy16(s, d, n);
+    Dirty(d, n);
+}
+void PSPNativeVramW_MI_DmaCopy32(u32 id, const void *s, void *d, u32 n) {
+    Dirty(d, n);
+    MI_DmaCopy32(id, s, d, n);
+    Dirty(d, n);
+}
+void PSPNativeVramW_MI_DmaCopy16(u32 id, const void *s, void *d, u32 n) {
+    Dirty(d, n);
+    MI_DmaCopy16(id, s, d, n);
+    Dirty(d, n);
+}
+void PSPNativeVramW_MI_DmaCopy32Async(u32 id, const void *s, void *d, u32 n, MIDmaCallback cb, void *arg) {
+    Dirty(d, n);
+    MI_DmaCopy32Async(id, s, d, n, cb, arg);
+    Dirty(d, n);
+}
