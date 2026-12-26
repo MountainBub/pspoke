@@ -2437,10 +2437,33 @@ extern "C" void G3SIM_CaptureEntryState(G3GeomEntryState *s, unsigned deps) {
             }
     }
 }
+#include "lighting_cache.h"
+#include <stddef.h>
+#if defined(PSP_NATIVE_DEV) && !defined(PSP_NATIVE_LIST_CACHE_VERIFY)
+unsigned lightingMatches, lightingMisses;
+#endif
 extern "C" int G3SIM_EntryStateMatches(const G3GeomEntryState *s, unsigned deps) {
     G3GeomEntryState c;
     G3SIM_CaptureEntryState(&c, deps);
+#ifdef PSP_NATIVE_LIST_CACHE_VERIFY
+    // The decoder oracle requires bit-identical vertex colours.
     return G3FastEqual(&c, s, sizeof c);
+#else
+    // Only the normal matrix can vary. Check both sides of it exactly
+    // before doing any floating-point work. Replay still uses the live clip matrix.
+    constexpr unsigned prefix = offsetof(G3GeomEntryState, vec);
+    constexpr unsigned suffix = prefix + sizeof c.vec;
+    if (!G3FastEqual(&c, s, prefix) ||
+        !G3FastEqual((const u8 *)&c + suffix, (const u8 *)s + suffix, sizeof c - suffix))
+        return 0;
+    if (!(deps & G3DEP_LIGHT) || !c.lightFlag || G3FastEqual(s->vec, c.vec, sizeof c.vec))
+        return 1;
+    bool match = SameLightingTransform(s->vec, c.vec);
+#ifdef PSP_NATIVE_DEV
+    ++(match ? lightingMatches : lightingMisses);
+#endif
+    return match;
+#endif
 }
 extern "C" void G3SIM_CaptureSlots(G3SlotState *s) {
 #ifdef OPT_MATH_LAZYFIN

@@ -1,3 +1,37 @@
+--- a/overlay100__ov100_021D46C8.c
++++ b/overlay100__ov100_021D46C8.c
+@@ -187,4 +187,7 @@
+     }
+ 
++    // Hidden models still advance their animations above.
++    if (!Easy3DObject_IsVisible(&param0->unk_00))
++        return;
+     NNS_G3dGePushMtx();
+     Easy3DObject_Draw(&param0->unk_00);
+--- a/overlay100__ov100_021D1C44.c
++++ b/overlay100__ov100_021D1C44.c
+@@ -679,5 +679,9 @@
+     v0->unk_1A0.unk_16FC[3].unk_00.position.x -= FX32_ONE;
+ 
++    // Mark only the tilt and the final summoning sequence.
++    extern void FullDexSpearDrawPhase(int state);
++    FullDexSpearDrawPhase(v0->unk_00);
+     ov100_021D2E0C(v0);
++    FullDexSpearDrawPhase(-1);
+     ov100_021D4BF0(v0->unk_1EBC);
+ 
+--- a/overlay100__ov100_021D0D80.c
++++ b/overlay100__ov100_021D0D80.c
+@@ -94,6 +94,9 @@
+ 
+ int ov100_021D0EA8(ApplicationManager *appMan, int *param1)
+ {
++    // Spear Pillar swaps the 3D engine between screens during the sequence.
++    extern void FullDexSpearPillar(void);
++    FullDexSpearPillar();
+     UnkStruct_ov100_021D4DD8 *v0 = ApplicationManager_Data(appMan);
+ 
+     switch (*param1) {
 --- a/applications__pokedex__pokedex_main.c
 +++ b/applications__pokedex__pokedex_main.c
 @@ -124,6 +124,8 @@

@@ -548,7 +548,31 @@ int main() {
     FullDex::hud = nullptr;
     FullDex::world = nullptr;
     FullDexPair();
+    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 4));
     verify(1, 1);
+    SpearHistory history;
+    unsigned bank[SpearHistory::bytes / 4096] = {};
+    history.observe(bank);
+    assert(!history.valid);
+    history.valid = true;
+    const unsigned first = history.previous(), second = history.next();
+    assert(first + SpearHistory::bytes <= second);
+    history.advance();
+    assert(history.previous() == second && history.next() == first);
+    history.advance();
+    history.observe(bank);
+    assert(history.valid && history.previous() == first);
+    ++bank[23];
+    history.observe(bank);
+    assert(!history.valid);
+    FullDexSpearPillar();
+    assert(SpearBlurSupported(0xa0108, 0xc0320c04, 4));
+    assert(!SpearBlurSupported(0xa0108, 0xc1320c04, 4)); // raw 3D
+    assert(!SpearBlurSupported(0xa0108, 0xc0320010, 4)); // seed
+    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 0)); // C unmapped
+    assert(!SpearBlurSupported(0x10108, 0xc0320c04, 4)); // normal display
+    verify(1, 1);
+    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 4));
     FullDexParty();
     verify(2, 0);
     FullDexYesNo();

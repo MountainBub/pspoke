@@ -9,17 +9,50 @@ extern "C" void *PSPNativeGUGetMemory(unsigned);
 extern "C" void PSPNativeFatal(const char *);
 extern "C" void PSPNativeGUTextureFence();
 #include "g3_vtx.h"
-static GuVertex vertices[6144] __attribute__((aligned(16)));
+// Spear Pillar exceeds 2048 triangles in a single batch. A flush mid-list
+// prevents geometry reuse, forcing the CPU to decode it again next frame.
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+static constexpr unsigned chunkCapacity = 4096 * 3;
+#else
+static constexpr unsigned chunkCapacity = 2048 * 3;
+#endif
+static GuVertex vertices[chunkCapacity] __attribute__((aligned(16)));
 GuVertex *g3ChunkPtr = vertices;
-unsigned g3ChunkLeft = 6144;
-/* A batch larger than the chunk (Platinum's Spear Pillar summoning sends more than 6144 vertices with no
-   state change) is drawn in pieces. The chunk holds whole triangles (GU_TRIANGLES, 6144 = 3 * 2048), so a
-   full chunk can be flushed as it is; a display list being recorded across the flush is simply not cached
-   (ResetVertices marks it broken). */
+unsigned g3ChunkLeft = chunkCapacity;
 extern "C" void G3SIM_FlushArray();
 extern "C" void G3SIM_ChunkAlloc() {
     G3SIM_FlushArray();
 }
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+bool spearCoverage;
+static bool reducedCoverage;
+static unsigned captureBatches;
+#ifdef PSP_NATIVE_DEV
+unsigned spearReducedFrames;
+#endif
+// A dense particle section precedes the sparse, fill-limited flashes.
+// Keep the lower pass count stable across consecutive flashes to avoid flicker.
+void SpearFinishCapture(unsigned waitUs) {
+    static bool sawDense;
+    static unsigned sparseFrames;
+    if (!spearCoverage || !captureBatches || captureBatches > 12)
+        sparseFrames = 0;
+    if (!spearCoverage) {
+        sawDense = reducedCoverage = false;
+    } else if (captureBatches > 12) {
+        sawDense |= captureBatches >= 32;
+        reducedCoverage = false;
+    } else if (sawDense && captureBatches && !reducedCoverage) {
+        // Anticipate sustained flashes without waiting for a missed deadline.
+        // Ignore isolated gaps between bursts in the dense particle phase.
+        reducedCoverage = ++sparseFrames >= 3 || waitUs >= 10000;
+    }
+    captureBatches = 0;
+}
+#ifdef PSP_NATIVE_DEV
+unsigned spearPasses, spearBatches;
+#endif
+#endif
 static bool rawMode = false;
 static unsigned rawMatrixGen;
 static ScePspFMatrix4 rawClip;
@@ -35,7 +68,7 @@ static void ResetVertices() {
     if (recActive && g3RecCount)
         recBroken = true;
     g3ChunkPtr = vertices;
-    g3ChunkLeft = 6144;
+    g3ChunkLeft = chunkCapacity;
 }
 extern "C" void G3ListRecordBegin() {
     recActive = true;
@@ -44,15 +77,15 @@ extern "C" void G3ListRecordBegin() {
 }
 extern "C" int G3ListRecordEnd(unsigned *count, const GuVertex **verts) {
     recActive = false;
-    *count = g3RecCount;
-    *verts = g3ChunkPtr - g3RecCount;
+    *count = recBroken ? 0 : g3RecCount;
+    *verts = recBroken ? nullptr : g3ChunkPtr - g3RecCount;
     return !recBroken;
 }
 static void DrawVertices(const GuVertex *v, unsigned count, bool copy);
 extern "C" void G3ListReplay(const GuVertex *v, unsigned n) {
     if (n > g3ChunkLeft) {
         G3SIM_FlushArray();
-        if (n > 6144) {
+        if (n > chunkCapacity) {
             DrawVertices(v, n, false);
             return;
         }
@@ -150,7 +183,7 @@ static unsigned channel(float f) {
 }
 extern "C" void G3SIM_AddVtx(G3SIM_Vertex_t *v) {
     unsigned count = (unsigned)(g3ChunkPtr - vertices);
-    if (count == 6144)
+    if (count == chunkCapacity)
         G3SIM_FlushArray(); /* full chunk: draw it and continue (see G3SIM_ChunkAlloc) */
 
     // libntr's current shader sets W=1; x/y already underwent CPU perspective divide.
@@ -269,6 +302,9 @@ extern "C" void G3SIM_FlushDeferred() {
     u32 pltt = s_texPlttBase;
     bool cOn = cullEnabled, cAll = cullAll, raw = rawMode;
     int front = cullFront, df = g3DepthFunc;
+    // No deferred draw changes the view or model matrices. Load the
+    // identity pair once and only submit a new projection when it changes.
+    const ScePspFMatrix4 *projection = nullptr;
     replaying = true;
     for (unsigned i = 0; i < deferredN; i++) {
         DeferredBatch &d = deferred[i];
@@ -285,14 +321,16 @@ extern "C" void G3SIM_FlushDeferred() {
         g3DepthFunc = d.depthFunc;
         sceGuDepthFunc(d.depthFunc);
         if (d.raw) {
-            ScePspFMatrix4 id;
-            float *f = (float *)&id;
-            for (int k = 0; k < 16; k++)
-                f[k] = (k % 5 == 0) ? 1.0f : 0.0f;
-            sceGuEnable(GU_CLIP_PLANES);
-            sceGuSetMatrix(GU_PROJECTION, &d.clip);
-            sceGuSetMatrix(GU_VIEW, &id);
-            sceGuSetMatrix(GU_MODEL, &id);
+            if (!projection) {
+                ScePspFMatrix4 id{};
+                id.x.x = id.y.y = id.z.z = id.w.w = 1.0f;
+                sceGuEnable(GU_CLIP_PLANES);
+                sceGuSetMatrix(GU_VIEW, &id);
+                sceGuSetMatrix(GU_MODEL, &id);
+            }
+            if (!projection || !G3FastEqual(projection, &d.clip, sizeof(d.clip)))
+                sceGuSetMatrix(GU_PROJECTION, &d.clip);
+            projection = &d.clip;
         }
         rawMode = d.raw;
         batchDepthWrite = d.depthWrite;
@@ -348,12 +386,6 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
 #endif
     BindTexture();
     TraceVertices(v, count);
-    const GuVertex *submitted = v;
-    if (copy) {
-        GuVertex *m = (GuVertex *)PSPNativeGUGetMemory(sizeof(GuVertex) * count);
-        memcpy(m, v, sizeof(GuVertex) * count);
-        submitted = m;
-    }
     const int vtype =
         GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_32BITF | (rawMode ? GU_TRANSFORM_3D : GU_TRANSFORM_2D);
     /* The 3D buffer's alpha channel is the PSP stencil. Opaque batches stamp 255 (unchanged).
@@ -384,6 +416,13 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
         d.raw = rawMode;
         d.depthWrite = s_SIM_transDepthWrite != 0;
         return;
+    }
+    // Deferred batches already own a GU copy. Only immediate draws need this one.
+    const GuVertex *submitted = v;
+    if (copy) {
+        GuVertex *m = (GuVertex *)PSPNativeGUGetMemory(sizeof(GuVertex) * count);
+        memcpy(m, v, sizeof(GuVertex) * count);
+        submitted = m;
     }
 #ifdef PSPOKE_FULLDEX
     // Pretransformed vertices bypass the viewport. Shift only the submitted
@@ -469,14 +508,65 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
         sceGuDepthMask(GU_TRUE);
         sceGuDepthFunc(GU_LEQUAL);
         sceGuStencilOp(GU_KEEP, GU_KEEP, GU_REPLACE);
-        for (unsigned k = 1; k <= 8; k++) {
-            unsigned ref = k * 32;
-            if (ref > 255)
-                ref = 255;
-            sceGuAlphaFunc(GU_GREATER, (k - 1) * 32 + 15, 0xFF);
+        unsigned first = 0, end = 8;
+        bool grouped = false, compact = false;
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+        if (spearCoverage) {
+            ++captureBatches;
+#ifdef PSP_NATIVE_DEV
+            if (reducedCoverage && captureBatches == 1)
+                ++spearReducedFrames;
+#endif
+            // Modulation can only lower vertex alpha. Skip unreachable
+            // stencil thresholds even on textures with varying alpha.
+            const unsigned alpha = v[0].color >> 24;
+            unsigned peak = alpha;
+            bool uniform = !g3TexPartialAlpha;
+            for (unsigned i = 1; i < count && (uniform || peak < 208); ++i) {
+                unsigned a = v[i].color >> 24;
+                if (a > peak)
+                    peak = a;
+                uniform = uniform && a == alpha;
+            }
+            if (uniform) {
+                end = (alpha + 16) / 32;
+                first = end ? end - 1 : 0;
+            } else {
+                // Only the feedback capture uses coarse coverage. Retain
+                // the visibility cutoff and full opacity for bright cores.
+                grouped = true;
+                compact = reducedCoverage;
+                end = compact ? (peak >= 16) + (peak >= 144)
+                              : (peak >= 16) + (peak >= 96) + (peak >= 208);
+            }
+#ifdef PSP_NATIVE_DEV
+            ++spearBatches;
+            spearPasses += end - first;
+#endif
+        }
+#endif
+        // RGB is masked for coverage draws. No destination colour blend is needed.
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+        if (spearCoverage && first < end)
+            sceGuDisable(GU_BLEND);
+#endif
+        for (unsigned k = first; k < end; ++k) {
+            static constexpr unsigned thresholds[] = {15, 95, 207};
+            static constexpr unsigned coverage[] = {48, 144, 255};
+            unsigned ref = grouped ? coverage[k] : (k == 7 ? 255 : (k + 1) * 32);
+            unsigned threshold = grouped ? thresholds[k] : k * 32 + 15;
+            if (compact) {
+                threshold = k ? 143 : 15;
+                ref = k ? 255 : 80;
+            }
+            sceGuAlphaFunc(GU_GREATER, threshold, 0xFF);
             sceGuStencilFunc(GU_GREATER, ref, 0xFF);
             sceGuDrawArray(GU_TRIANGLES, vtype, count, nullptr, submitted);
         }
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+        if (spearCoverage && first < end)
+            sceGuEnable(GU_BLEND);
+#endif
         sceGuPixelMask(0);
         sceGuDepthMask(GU_FALSE);
         sceGuDepthFunc(g3DepthFunc);

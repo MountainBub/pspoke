@@ -28,5 +28,5 @@ libnative-render-gu2d.a: render-gu2d.o g3_backend.o frontend.o native_gpu.o GPU2
 clean:
 	rm -f render-gu2d.o g3_backend.o frontend.o g3_handler.o libnative-render-gu2d.a
 
-g3_handler.o: g3_handler.cpp g3_vtx.h g3_listcache.h
+g3_handler.o: g3_handler.cpp g3_vtx.h g3_listcache.h lighting_cache.h
 	$(CXX) $(CXXFLAGS) -O3 -c $< -o $@

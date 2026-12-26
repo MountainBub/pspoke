@@ -36,6 +36,12 @@ extern void PSPNativeMemLog(const char *, ...);
 /* Frame-length histogram in 60 Hz periods (1,2,3,4,5+) and VBlank waits per game frame (1,2,3,4+): a 30 fps
    game should show every frame in bucket 2 with 2 waits. Printed on the [PERF] line. */
 static unsigned frHist[5], waitHist[4], frMaxUs;
+#ifdef PSPOKE_FULLDEX
+extern unsigned FullDexLastGeWait(void);
+extern int FullDexSpearActive(void);
+extern void FullDexTakeReads(unsigned *, unsigned *, unsigned *);
+static unsigned peakFrame, peakGame, peakRead, peakWait, peakTail;
+#endif
 #endif
 static struct {
     unsigned long long game, idle, audio, render, g3, ge3d, ge2d, bind, draw2d;
@@ -62,9 +68,17 @@ static void PerfLine(void) {
         tBytes, perf.listHits, perf.listRec, perf.listHitVerts, lEnt, lBytes, lHigh, lVol & 0xffff,
         lVol >> 16, perf.heapHigh);
 #ifdef PSP_NATIVE_DEV
-    PSPNativeMemLog("[FRAMES] periods 1/2/3/4/5+=%u/%u/%u/%u/%u waits 1/2/3/4+=%u/%u/%u/%u max_us=%u",
+    PSPNativeMemLog("[FRAMES] periods 1/2/3/4/5+=%u/%u/%u/%u/%u waits 1/2/3/4+=%u/%u/%u/%u max_us=%u"
+#ifdef PSPOKE_FULLDEX
+                    " peak_frame=%u game_us=%u rom_us=%u prev_ge_us=%u prev_tail_us=%u"
+#endif
+                    ,
                     frHist[0], frHist[1], frHist[2], frHist[3], frHist[4], waitHist[0], waitHist[1],
-                    waitHist[2], waitHist[3], frMaxUs);
+                    waitHist[2], waitHist[3], frMaxUs
+#ifdef PSPOKE_FULLDEX
+                    , peakFrame, peakGame, peakRead, peakWait, peakTail
+#endif
+                    );
     memset(frHist, 0, sizeof frHist);
     memset(waitHist, 0, sizeof waitHist);
     frMaxUs = 0;
@@ -243,12 +257,25 @@ void PSPNativeFrameComplete(void) {
 #ifdef PSP_NATIVE_DEV
     {
         static unsigned long long prevEnd;
+#ifdef PSPOKE_FULLDEX
+        unsigned reads, blocks, seeks;
+        FullDexTakeReads(&reads, &blocks, &seeks);
+#endif
         if (prevEnd) {
             unsigned d = (unsigned)(now - prevEnd);
             unsigned p = (d + 8333) / 16667;
             frHist[p < 1 ? 0 : p > 5 ? 4 : p - 1]++;
-            if (d > frMaxUs)
+            if (d > frMaxUs) {
                 frMaxUs = d;
+#ifdef PSPOKE_FULLDEX
+                // The interval spans the preceding presentation and this game update.
+                peakFrame = frames + 1;
+                peakGame = (unsigned)(now - last);
+                peakRead = reads;
+                peakWait = FullDexLastGeWait();
+                peakTail = (unsigned)(last - prevEnd);
+#endif
+            }
         }
         prevEnd = now;
         extern unsigned PSPNativeVBlankWaitsTake(void);
@@ -304,6 +331,11 @@ void PSPNativeFrameComplete(void) {
         memcpy(previous, PSPNativeOverlayText, sizeof previous);
         strcpy(PSPNativeOverlayText, notice);
     }
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX) && PSP_NATIVE_MEMLOG
+    extern void PSPNativeReportBatch(int);
+    if (frames % 600 == 599)
+        PSPNativeReportBatch(1);
+#endif
     int result = PSPNativeRenderPresentNoWait();
     if (notice)
         memcpy(PSPNativeOverlayText, previous, sizeof previous);
@@ -351,7 +383,12 @@ void PSPNativeFrameComplete(void) {
     PSPNativeVertexTrace(frames);
 #endif
     if (frames % 10 == 0) {
-        PSPNativeMemPoll();
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX)
+        // Keep tracking heap usage below, but defer synchronous high-water
+        // card reports until the animation has finished.
+        if (!FullDexSpearActive())
+#endif
+            PSPNativeMemPoll();
         struct mallinfo mi = mallinfo();
         if ((unsigned)mi.uordblks > perf.heapHigh)
             perf.heapHigh = mi.uordblks;
@@ -364,11 +401,6 @@ void PSPNativeFrameComplete(void) {
             unsigned long long win = us - lastUs;
             lastUs = us;
             snprintf(PSPNativeOverlayText, 128, "%4.1f fps", win ? 30000000.0 / win : 0.0);
-        }
-#endif
-
-#ifdef PSP_NATIVE_DEV
-        {
             unsigned rb = 0, twod = 0;
             PSPNativeRenderGetTimings(&rb, &twod);
             unsigned g3us = 0, g3n = 0;
@@ -378,6 +410,17 @@ void PSPNativeFrameComplete(void) {
             PSPNativeG3TexProfile(&tb, &th, &tm, &tc, &te);
             unsigned ge2 = 0, ge3 = 0, gf = 0;
             PSPNativeRenderGeProfile(&ge2, &ge3, &gf);
+            // Catch short slowdowns before the 600-frame summary. Limit card writes
+            // to one per 120 frames even when the slowdown persists.
+            static unsigned lastSlowFrame;
+            if (win > 1200000ULL && (!lastSlowFrame || frames - lastSlowFrame >= 120)) {
+                lastSlowFrame = frames;
+                PSPNativeMemLog("[SLOW] frame=%u fps=%.2f game_busy_us=%llu audio_us=%llu "
+                                "render_us=%llu g3_us=%u ge3d_wait_us=%u ge2d_wait_us=%u "
+                                "tex_decodes=%u tex_evict=%u",
+                                frames, 30000000.0 / win, (gameUs > idle ? gameUs - idle : 0) / 30,
+                                audioUs / 30, renderUs / 30, g3us / 30, ge3 / 30, ge2 / 30, tm, te);
+            }
             unsigned lh = 0, lr = 0, le = 0, lb = 0, lv = 0;
             PSPNativeG3ListCacheStats(&lh, &lr, &le, &lb, &lv, 0, 0);
             printf("[NATIVE-FRAME] updates=%u elapsed_us=%llu render=%u average_fps=%.2f window_game_us=%llu "
@@ -433,6 +476,9 @@ void PSPNativeFrameComplete(void) {
             extern void PSPNativeGameProfLine(unsigned);
             PSPNativeGameProfLine(600);
         }
+#endif
+#if defined(PSPOKE_FULLDEX) && PSP_NATIVE_MEMLOG
+        PSPNativeReportBatch(0);
 #endif
     }
 #endif

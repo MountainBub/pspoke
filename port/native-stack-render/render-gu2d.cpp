@@ -678,9 +678,9 @@ static bool rowWindows;
 #else
 static constexpr bool rowWindows = false;
 #endif
-static bool EngineSupported(const GPU2D::Unit &u) {
+static bool EngineSupported(const GPU2D::Unit &u, bool vramCapture = false) {
     u32 d = u.DispCnt;
-    if (((d >> 16) & 3) != 1)
+    if (!vramCapture && ((d >> 16) & 3) != 1)
         return false; // only normal graphics display mode
     // A DS window ending at X=0 wraps exactly at the right edge. The
     // battle panel slides in this way and fits a single GE stencil rect.
@@ -2118,6 +2118,72 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
     DrawBrightness((mb >> 14) & 3, mb & 0x1F);
     sceGuDisable(GU_TEXTURE_2D);
 }
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+extern "C" unsigned PSPNativeVramPageGen[];
+static SpearHistory spearHistory;
+static_assert(VRAM_ENGINE[1] + 256 * 192 * 4 <= SpearHistory::base);
+
+// Present has already waited for the preceding GE lists. CPU access to
+// EDRAM uses the uncached alias and only occurs at capture boundaries.
+static void PrepareSpearHistory(bool active) {
+    auto &h = spearHistory;
+    if (!active && !h.valid)
+        return;
+    h.observe(PSPNativeVramPageGen + 0x40000 / 4096);
+    auto *edram = reinterpret_cast<u8 *>(reinterpret_cast<uintptr_t>(sceGeEdramGetAddr()) | 0x40000000u);
+    if (active && !h.valid) {
+        memcpy(edram + h.previous(), GPU::VRAM[2], h.bytes);
+        h.valid = true;
+    } else if (!active && h.valid) {
+        // Software capture must see the latest blend, unless the game has
+        // already cleared or replaced C (observe invalidates that case).
+        memcpy(GPU::VRAM[2], edram + h.previous(), h.bytes);
+        if (PSPNativeVramDirty)
+            PSPNativeVramDirty(GPU::VRAM[2], h.bytes);
+        h.valid = false;
+    }
+}
+
+static void DrawSpearBlur(unsigned brightness) {
+    auto *edram = (u8 *)sceGeEdramGetAddr();
+    auto *history = edram + spearHistory.previous();
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_STENCIL_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_BLEND);
+    sceGuPixelMask(0);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuScissor(0, 0, 256, 192);
+    V *v = (V *)PSPNativeGUGetMemory(2 * sizeof(V));
+    v[0] = {0, 0, 0, 0, 0};
+    v[1] = {256, 192, 256, 192, 0};
+    auto draw = [v](int format, const void *image) {
+        sceGuTexMode(format, 0, 0, 0);
+        sceGuTexImage(0, 256, 256, 256, image);
+        sceGuTexFlush();
+        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
+    };
+    sceGuDrawBufferList(GU_PSM_5551, (void *)(uintptr_t)spearHistory.next(), 256);
+    sceGuClearStencil(0xff);
+    sceGuClear(GU_STENCIL_BUFFER_BIT);
+    sceGuClearStencil(0);
+    draw(GU_PSM_5551, history);
+    SetBlendAlpha(true, 4, 12);
+    draw(GU_PSM_8888, edram + VRAM_ENGINE[0]);
+    sceGuDisable(GU_BLEND);
+    sceGuDrawBufferList(GU_PSM_8888, (void *)VRAM_ENGINE[0], 256);
+    draw(GU_PSM_5551, history);
+    // Master brightness affects the displayed image, never the feedback loop.
+    DrawBrightness((brightness >> 14) & 3, brightness & 31);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuDisable(GU_TEXTURE_2D);
+    spearHistory.advance();
+}
+#endif
+
 // software fallback for one engine (readback of the 3D buffer only when engine A needs it)
 static void RenderEngineSoft(GPU2D::Unit &u, bool need3D) {
     // A disabled sub engine or display mode 0 outputs opaque white. Capture
@@ -2545,11 +2611,54 @@ static void PresentKeyboard() {
     }
 }
 
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+static unsigned lastGeWait;
+extern "C" unsigned FullDexLastGeWait() { return lastGeWait; }
+extern "C" int FullDexSpearActive() { return spearPillarFrame == frames - 1; }
+#endif
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+// Scene markers only collect timing data. Cache eligibility is shared by both games.
+extern "C" void FullDexSpearDrawPhase(int state) {
+#if defined(PSP_NATIVE_DEV) && !defined(PSP_NATIVE_LIST_CACHE_VERIFY)
+    if (state < 0)
+        return;
+    const bool measure = state == 3 || (state >= 12 && state <= 19);
+    static unsigned start, count, lastFrame;
+    static int previous = -1;
+    extern unsigned lightingMatches, lightingMisses;
+    if (count && lastFrame + 1 != frames)
+        count = 0;
+    if (count && previous != state) {
+        unsigned elapsed = sceKernelGetSystemTimeLow() - start;
+        PSPNativeMemLog("[%s] state=%d end=%u frames=%u elapsed_us=%u fps=%.2f matches=%u rejected=%u",
+                        previous == 3 ? "TILT" : "GIRATINA", previous, frames, count, elapsed,
+                        elapsed ? count * 1000000.0 / elapsed : 0.0, lightingMatches, lightingMisses);
+        count = 0;
+    }
+    if (measure) {
+        if (!count) {
+            start = sceKernelGetSystemTimeLow();
+            lightingMatches = lightingMisses = 0;
+        }
+        previous = state;
+        lastFrame = frames;
+        ++count;
+    }
+#endif
+}
+#endif
 static int Present(bool waitForVblank) {
     if (!openFrame)
         return -1;
     G3SIM_FlushArray();
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    extern bool spearCoverage;
+    spearCoverage = SpearBlurSupported(reg32(0), reg32(0x64), GPU::VRAMMap_LCDC);
+#endif
     G3SIM_FlushDeferred();
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    const unsigned syncBefore = geSync3DUs;
+#endif
 #ifdef PSPOKE_FULLDEX
     leaderStart = sceKernelGetSystemTimeLow();
     LeaderTiming();
@@ -2560,6 +2669,14 @@ static int Present(bool waitForVblank) {
         printf("[GU-LIST] frame=%u high_water=%u capacity=%u\n", frames, highWater, (unsigned)sizeof(list));
     GuFinishCounted();
     GeSyncTimed(geSync3DUs);
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    extern void SpearFinishCapture(unsigned);
+#ifdef PSP_NATIVE_DEV
+    lastGeWait = geSync3DUs - syncBefore;
+#endif
+    SpearFinishCapture(geSync3DUs - syncBefore);
+    spearCoverage = false;
+#endif
     PSPNativeG3TexturesComplete();
     G3ListPendingFreeDrain();
     segmentOffset = 0;
@@ -2593,8 +2710,7 @@ static int Present(bool waitForVblank) {
     unsigned power = reg16(0x304), a = reg32(0);
     /* Display capture (DISPCAPCNT bit 31): Platinum's motion blur (the Spear Pillar summoning, some encounter
        effects) shows VRAM directly and captures a blend of the composed screen and the previous frame back
-       into it every frame. The software compositor implements capture, so on a capture frame the main engine
-       takes that path. */
+       into it every frame. Use the software compositor except for the guarded Spear Pillar blend. */
 #ifdef PSPOKE_FULLDEX
     elitePass = FullDex::eliteActive() && SingleLayout() && !mode && displayMode != 2 && (power & 0x8000);
     if (elitePass && FullDex::eliteState <= 3 && (reg32(0x64) & 0x80000000u))
@@ -2667,9 +2783,21 @@ static int Present(bool waitForVblank) {
 #else
     constexpr bool forceSoft = false;
 #endif
+    bool spearBlur = false;
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    const bool sampleCapture = capture && spearPillarFrame == frames;
+    const unsigned captureStart = sampleCapture ? sceKernelGetSystemTimeLow() : 0;
+#endif
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER) && !defined(PSPOKE_SOFT_SPEAR_BLUR)
+    spearBlur = !forceSoft && !elitePass && engineA.Enabled && sceneStride == 256 &&
+                SpearBlurSupported(engineA.DispCnt, capcnt, GPU::VRAMMap_LCDC) &&
+                FullDex::Canvas::currentScene() == FullDex::Pair && EngineSupported(engineA, true);
+    PrepareSpearHistory(spearBlur);
+#endif
     for (int e = 0; e < engines; e++) {
         GPU2D::Unit &u = *units[e];
-        ge[e] = !forceSoft && u.Enabled && EngineSupported(u) && !(e == 0 && capture);
+        ge[e] = (e == 0 && spearBlur) ||
+                (!forceSoft && u.Enabled && EngineSupported(u) && !(e == 0 && capture));
         if (!ge[e]) {
             RenderEngineSoft(u, (e == 0 && (u.DispCnt & 8) && ((u.DispCnt >> 16) & 3) == 1) ||
                                     (e == 0 && capture));
@@ -2710,6 +2838,7 @@ static int Present(bool waitForVblank) {
     }
 #endif
 #ifdef OPT_GE_ASYNC
+    // The blur list references only GE-owned history, never the game's VRAM C.
     const bool useAsync = asyncOn && !waitForVblank;
     if (useAsync) {
         // The buffer about to be drawn was on screen until the last flip took effect: never let the
@@ -2752,6 +2881,16 @@ static int Present(bool waitForVblank) {
     if (!elitePass || !ge[0])
         FullDex::eliteSaved = false;
 #endif
+#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    if (spearBlur) {
+        const auto brightness = engineA.MasterBrightness;
+        engineA.MasterBrightness = 0;
+        RenderEngineGE(engineA, false);
+        engineA.MasterBrightness = brightness;
+        DrawSpearBlur(brightness);
+        *(volatile u32 *)(PSPNative_GfxRegisters + 0x64) = capcnt & ~0x80000000u;
+    } else
+#endif
     if (ge[0])
         RenderEngineGE(engineA, separateHud);
 #ifdef PSPOKE_FULLDEX
@@ -2790,6 +2929,42 @@ static int Present(bool waitForVblank) {
     }
 #endif
     drawUs = sceKernelGetSystemTimeLow() - t1;
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+    // CPU preparation only. Compare both GE wait counters and total FPS.
+    if (sampleCapture) {
+        static unsigned samples[2], elapsed[2], waits[2][4], peak[2], peakAt[2];
+        unsigned path = 0;
+        static unsigned asyncSamples[2];
+        if (spearBlur)
+            path = 1;
+#ifdef OPT_GE_ASYNC
+        asyncSamples[path] += useAsync;
+#endif
+        elapsed[path] += sceKernelGetSystemTimeLow() - captureStart;
+        waits[path][samples[path] / 30] += lastGeWait;
+        if (lastGeWait > peak[path]) {
+            peak[path] = lastGeWait;
+            peakAt[path] = frames;
+        }
+        if (++samples[path] == 120) {
+            extern unsigned spearPasses, spearBatches, spearReducedFrames;
+            PSPNativeMemLog("[SPEAR] frame=%u path=%s cap=%08x display=%08x prep_us=%u async=%u samples=120 "
+                            "stencil_passes=%u original_passes=%u reduced_frames=%u "
+                            "ge_us_per_30=%u/%u/%u/%u peak_ge_us=%u peak_frame=%u",
+                            frames, spearBlur ? "EDRAM" : "soft", capcnt, engineA.DispCnt,
+                            elapsed[path] / 120, asyncSamples[path], spearPasses, spearBatches * 8,
+                            spearReducedFrames, waits[path][0] / 30, waits[path][1] / 30,
+                            waits[path][2] / 30, waits[path][3] / 30, peak[path], peakAt[path]);
+            for (auto &w : waits[path])
+                w = 0;
+            peak[path] = peakAt[path] = 0;
+            spearReducedFrames = 0;
+            spearPasses = spearBatches = 0;
+            asyncSamples[path] = 0;
+            samples[path] = elapsed[path] = 0;
+        }
+    }
+#endif
 #ifdef PSPOKE_FULLDEX
     LeagueFrame(elitePass && ge[0], drawUs);
 #endif

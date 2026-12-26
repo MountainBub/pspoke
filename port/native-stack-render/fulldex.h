@@ -814,6 +814,44 @@ extern "C" int FullDexField() {
 extern "C" void FullDexPair() {
     FullDex::show(FullDex::Pair);
 }
+// A Pair alone can also be the Pokedex or a trade. Expire this hint every frame.
+static unsigned spearPillarFrame = ~0u;
+extern "C" void FullDexSpearPillar() {
+    spearPillarFrame = frames;
+    FullDexPair();
+}
+// The overlay displays the old VRAM C image while capturing the next one.
+// Only the composed A+B pass is opaque. Raw 3D, initial seeds and other
+// coefficients need the per-pixel alpha rules of the scanline compositor.
+static bool SpearBlurSupported(u32 display, u32 capture, unsigned banks) {
+    constexpr u32 blend = (1u << 31) | (2u << 29) | (3u << 20) | (2u << 16) | (12u << 8) | 4u;
+    return spearPillarFrame == frames && (banks & 4) && capture == blend &&
+           (display & 0xf008fu) == 0xa0008u;
+}
+
+// Two RGB5551 frames fit in the field overlay space while the 3D pass
+// uses normal (256-wide) depth. Only the completed previous frame is read.
+struct SpearHistory {
+    static constexpr unsigned bytes = 256 * 192 * 2;
+    static constexpr unsigned base = FullDex::fieldOverlay;
+    static_assert(base + 2 * bytes <= 0x200000);
+    unsigned index = 0;
+    bool valid = false;
+    unsigned pages[bytes / 4096] = {};
+
+    unsigned previous() const { return base + index * bytes; }
+    unsigned next() const { return base + (index ^ 1u) * bytes; }
+    void advance() { index ^= 1u; }
+    // A new capture seed or a clear by overlay100 supersedes the old image.
+    void observe(const unsigned *bank) {
+        for (unsigned i = 0; i < bytes / 4096; ++i) {
+            if (pages[i] != bank[i])
+                valid = false;
+            pages[i] = bank[i];
+        }
+    }
+};
+
 extern "C" void FullDexParty() {
     FullDex::show(FullDex::Party);
 }

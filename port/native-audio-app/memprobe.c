@@ -37,27 +37,66 @@ extern unsigned PSPNativeRenderFrameCount(void);
 /* Relative path: a PSP game's working directory is the folder holding the EBOOT. */
 static const char *const kLogPath = "native-memlog.txt";
 static int logStarted;
+
+static void WriteLog(const char *data, unsigned size) {
+    SceUID fd = sceIoOpen(kLogPath, logStarted ? (PSP_O_WRONLY | PSP_O_APPEND)
+                                               : (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC), 0777);
+    if (fd < 0)
+        return;
+    logStarted = 1;
+    while (size) {
+        int n = sceIoWrite(fd, data, size);
+        if (n <= 0)
+            break;
+        data += n;
+        size -= n;
+    }
+    sceIoClose(fd);
+}
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX)
+// Group the main thread's periodic report into one card transaction.
+static char report[4096];
+static unsigned used;
+static int reporting;
+void PSPNativeReportBatch(int begin) {
+    reporting = begin ? sceKernelGetThreadId() : 0;
+    if (!begin && used) {
+        WriteLog(report, used);
+        used = 0;
+    }
+}
+#endif
 #endif
 
 void PSPNativeMemLog(const char *fmt, ...) {
+#ifdef PSP_NATIVE_DEV
+    // Keep the texture, list-cache and heap counters at the end of [PERF].
+    char line[768];
+#else
     char line[400];
+#endif
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     printf("%s\n", line);
 #if PSP_NATIVE_MEMLOG
-    {
-        SceUID fd = sceIoOpen(
-            kLogPath, logStarted ? (PSP_O_WRONLY | PSP_O_APPEND) : (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC),
-            0777);
-        if (fd >= 0) {
-            logStarted = 1;
-            sceIoWrite(fd, line, strlen(line));
-            sceIoWrite(fd, "\n", 1);
-            sceIoClose(fd);
+    unsigned n = strlen(line);
+    line[n++] = '\n';
+#if defined(PSP_NATIVE_DEV) && defined(PSPOKE_FULLDEX)
+    if (reporting && reporting == sceKernelGetThreadId()) {
+        if (used + n > sizeof report || !strncmp(line, "[FATAL]", 7)) {
+            WriteLog(report, used);
+            used = 0;
+        }
+        if (strncmp(line, "[FATAL]", 7)) {
+            memcpy(report + used, line, n);
+            used += n;
+            return;
         }
     }
+#endif
+    WriteLog(line, n);
 #endif
 }
 
