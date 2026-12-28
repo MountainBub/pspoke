@@ -1,3 +1,4 @@
+#include "../shared/memlog.h"
 #include <nitro.h>
 #include <pspkernel.h>
 #include <psppower.h>
@@ -54,7 +55,6 @@ static char launchPath[512];
 // the save alone and let the player decide when to relaunch the EBOOT.
 void PSPNativeCommunicationRecovery(void) {
     extern void PSPNativeRenderShutdown(void);
-    extern void PSPNativeMemLog(const char *, ...);
     PSPNativeMemLog("[ADHOC] recovery screen");
     PSPNativeRenderShutdown();
     pspDebugScreenInit();
@@ -100,7 +100,6 @@ int main(int argc, char **argv) {
         return 1;
     }
     {
-        extern void PSPNativeMemLog(const char *, ...);
         int before = sceKernelMaxFreeMemSize(), total = sceKernelTotalFreeMemSize();
         void *probe = malloc(16);
         int after = sceKernelMaxFreeMemSize();

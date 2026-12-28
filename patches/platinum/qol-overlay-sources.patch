@@ -513,13 +513,14 @@
      case EVO_CLASS_BY_LEVEL: {
 --- a/move_table.c
 +++ b/move_table.c
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "move_table.h"
 +#include "pspoke_qol.h"
++#include "../../../shared/memlog.h"
  
  #include <nitro.h>
  #include <string.h>
-@@ -9,9 +10,28 @@
+@@ -9,9 +11,28 @@
  
  static void LoadMoveEntry(int move, MoveTable *entry);
  
@@ -548,7 +549,7 @@
  }
  
  u32 MoveTable_LoadParam(int move, enum MoveAttribute param)
-@@ -83,4 +103,20 @@
+@@ -83,4 +104,19 @@
  static void LoadMoveEntry(int move, MoveTable *entry)
  {
      NARC_ReadWholeMemberByIndexPair(entry, NARC_INDEX_POKETOOL__WAZA__PL_WAZA_TBL, move);
@@ -557,7 +558,6 @@
 +    {
 +        static int logged;
 +        if (!logged) {
-+            extern void PSPNativeMemLog(const char *fmt, ...);
 +            MoveTable cut, smash, pool;
 +            logged = 1;
 +            NARC_ReadWholeMemberByIndexPair(&cut, NARC_INDEX_POKETOOL__WAZA__PL_WAZA_TBL, 15);

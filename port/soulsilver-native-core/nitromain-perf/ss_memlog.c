@@ -2,6 +2,7 @@
  * printf is invisible on a real PSP. Every line that matters for a post-mortem
  * is mirrored to native-memlog.txt next to the EBOOT, opened/appended/closed
  * per line so it survives a crash. Off unless PSP_NATIVE_MEMLOG=1. */
+#include "../../shared/memlog.h"
 #include <pspkernel.h>
 #include <stdarg.h>
 #include <stdio.h>

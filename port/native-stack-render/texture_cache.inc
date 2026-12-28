@@ -75,7 +75,7 @@ static bool TextureRange(unsigned address, unsigned size, bool palette, u8 *dst,
 // A-D texture banks; E/F/G palette banks. Sizes are bytes, not pixels.
 static bool TextureFootprint(unsigned format, unsigned w, unsigned h, unsigned offset, unsigned pal,
                              unsigned &texBytes, unsigned &palBytes) {
-    if (w < 8 || h < 8 || w > 512 || h > 512 || (w & (w - 1)) || (h & (h - 1)))
+    if (w < 8 || h < 8 || w > 1024 || h > 1024 || (w & (w - 1)) || (h & (h - 1)))
         return false;
     unsigned pixels = w * h;
     switch (format) {
@@ -149,7 +149,7 @@ static unsigned texProfBinds = 0, texProfHits = 0, texProfMisses = 0, texProfCmp
    found changed bytes; verify (OPT_TEX_VERIFY) = skipped hits re-compared in full, cumulative. */
 static unsigned texDirtySkips, texDirtyPageChecks, texDirtyFull, texDirtyFail, texDirtyDirty0,
     texVerifyChecked, texVerifyMismatch;
-extern "C" void PSPNativeMemLog(const char *, ...);
+#include "../shared/memlog.h"
 extern "C" void PSPNativeTexDirtyLine(unsigned frames) {
     if (!frames)
         return;
@@ -253,7 +253,8 @@ static void BindTexture() {
        twice as wide/tall with the mirrored copy appended and drawn with GU_REPEAT. Through-mode UVs are
        texels of the DS size (unchanged); raw 3D UVs are normalised, so TexScale halves that axis.
        Doubling past the GE's 512 limit keeps the old plain-repeat approximation. */
-    bool mS = p.repeatS && p.flipS, mT = p.repeatT && p.flipT;
+    unsigned shift = TextureReduction::shift(p.textureSSize, p.textureTSize);
+    bool mS = !shift && p.repeatS && p.flipS, mT = !shift && p.repeatT && p.flipT;
     if ((mS && p.textureSSize * 2 > 512) || (mT && p.textureTSize * 2 > 512)) {
         if (p.textureSSize * 2 > 512)
             mS = false;
@@ -262,8 +263,8 @@ static void BindTexture() {
         static unsigned warned;
         if (warned < 8) {
             warned++;
-            printf("[TEXTURE] mirrored wrap %ux%u exceeds GE size; approximated as repeat\n", p.textureSSize,
-                   p.textureTSize);
+            printf("[TEXTURE] mirrored wrap %ux%u exceeds GE size; approximated as repeat\n",
+                   unsigned(p.textureSSize), unsigned(p.textureTSize));
         }
     }
     unsigned texBytes = 0, palBytes = 0;
@@ -273,7 +274,8 @@ static void BindTexture() {
         if (warned < 8) {
             warned++;
             printf("[TEXTURE] invalid input range fmt=%u %ux%u off=%u pal=%u; drawing untextured\n",
-                   p.textureFormat, p.textureSSize, p.textureTSize, p.textureOffset, s_texPlttBase);
+                   p.textureFormat, unsigned(p.textureSSize), unsigned(p.textureTSize),
+                   unsigned(p.textureOffset), unsigned(s_texPlttBase));
         }
         sceGuDisable(GU_TEXTURE_2D);
         return;
@@ -293,7 +295,13 @@ static void BindTexture() {
 #ifdef OPT_TEX_DIRTY
             /* Exact skip: the snapshot equalled VRAM when validated at generation validGen under the same
                VRAMCNT mapping, and no page backing the texture or palette has been written since. */
-            if (memcmp(e.vramcnt, PSPNative_GfxRegisters + 0x240, 7) == 0) {
+            // Translated SoulSilver code can also store directly to LCDC.
+            // Revalidate each texture on first use after each GE fence.
+            if (
+#ifdef PSPOKE_DIRECT_VRAM_STORES
+                e.queued &&
+#endif
+                memcmp(e.vramcnt, PSPNative_GfxRegisters + 0x240, 7) == 0) {
                 bool clean = e.validGen == PSPNativeVramGen;
                 if (!clean) {
                     unsigned g = 0;
@@ -311,10 +319,10 @@ static void BindTexture() {
                           TextureRange(p.textureOffset, texBytes, false, nullptr, e.snapshot))) {
                         if (texVerifyMismatch++ < 20) {
                             printf("[TEX-VERIFY] MISMATCH off=%u pal=%u fmt=%u %ux%u gen=%u valid=%u\n",
-                                   p.textureOffset, s_texPlttBase, p.textureFormat, p.textureSSize,
-                                   p.textureTSize, PSPNativeVramGen, e.validGen);
-                            PSPNativeMemLog("[TEX-VERIFY] MISMATCH off=%u pal=%u fmt=%u", p.textureOffset,
-                                            s_texPlttBase, p.textureFormat);
+                                   unsigned(p.textureOffset), unsigned(s_texPlttBase), p.textureFormat,
+                                   unsigned(p.textureSSize), unsigned(p.textureTSize), PSPNativeVramGen, e.validGen);
+                            PSPNativeMemLog("[TEX-VERIFY] MISMATCH off=%u pal=%u fmt=%u", unsigned(p.textureOffset),
+                                            unsigned(s_texPlttBase), p.textureFormat);
                         }
                         continue;
                     } /* fall back to the old behaviour (entry stale) */
@@ -352,15 +360,16 @@ static void BindTexture() {
         texProfMisses++;
     if (!entry) {
         unsigned w = p.textureSSize, h = p.textureTSize, stride = w, psm = GU_PSM_8888, clutBytes = 0;
-        unsigned W = mS ? w * 2 : w, H = mT ? h * 2 : h, stride0 = w;
-        if (p.textureFormat == GX_TEXFMT_PLTT4 || p.textureFormat == GX_TEXFMT_PLTT16) {
+        // Keep w/h for the cache key and snapshot. W/H describe the GPU image.
+        unsigned W = mS ? w * 2 : w >> shift, H = mT ? h * 2 : h >> shift, stride0 = w;
+        if (!shift && (p.textureFormat == GX_TEXFMT_PLTT4 || p.textureFormat == GX_TEXFMT_PLTT16)) {
             psm = GU_PSM_T4;
             stride0 = w < 32 ? 32 : w;
             stride = W < 32 ? 32 : W;
             clutBytes = 16 * 4;
         }
-        if (p.textureFormat == GX_TEXFMT_PLTT256 || p.textureFormat == GX_TEXFMT_A3I5 ||
-            p.textureFormat == GX_TEXFMT_A5I3) {
+        if (!shift && (p.textureFormat == GX_TEXFMT_PLTT256 || p.textureFormat == GX_TEXFMT_A3I5 ||
+                       p.textureFormat == GX_TEXFMT_A5I3)) {
             psm = GU_PSM_T8;
             stride0 = w < 16 ? 16 : w;
             stride = W < 16 ? 16 : W;
@@ -495,31 +504,24 @@ static void BindTexture() {
                     SIM_u16ToRGB(pal[i], &r, &g, &b);
                     entry->clut[i] = r | (g << 8) | (b << 16) | ((p.color0 && i == 0) ? 0 : 0xff000000u);
                 }
-        } else
-            switch (p.textureFormat) {
-            case GX_TEXFMT_PLTT4:
-                G3SIM_DecodeTex4(src, pal, out, w, h);
-                break;
-            case GX_TEXFMT_PLTT16:
-                G3SIM_DecodeTex16(src, pal, out, w, h);
-                break;
-            case GX_TEXFMT_PLTT256:
-                G3SIM_DecodeTex256(src, pal, out, w, h);
-                break;
-            case GX_TEXFMT_A3I5:
-                G3SIM_DecodeTexA3I5(src, pal, out, w, h);
-                break;
-            case GX_TEXFMT_A5I3:
-                G3SIM_DecodeTexA5I3(src, pal, out, w, h);
-                break;
-            case GX_TEXFMT_DIRECT:
-                G3SIM_DecodeTexDirect(src, out, w, h);
-                break;
-            default:
-                printf("[TEXTURE] unsupported format%u\n", p.textureFormat);
-                sceKernelExitGame();
-                return;
-            }
+        } else if (shift) {
+            const unsigned rowBytes = texBytes / h;
+            TextureReduction::halfRGBA(image, w, h, [&](unsigned y, u8 *row) {
+                u8 *data = src + y * rowBytes;
+                switch (p.textureFormat) {
+                case GX_TEXFMT_PLTT4: G3SIM_DecodeTex4(data, pal, row, 1, w); break;
+                case GX_TEXFMT_PLTT16: G3SIM_DecodeTex16(data, pal, row, 1, w); break;
+                case GX_TEXFMT_PLTT256: G3SIM_DecodeTex256(data, pal, row, 1, w); break;
+                case GX_TEXFMT_A3I5: G3SIM_DecodeTexA3I5(data, pal, row, 1, w); break;
+                case GX_TEXFMT_A5I3: G3SIM_DecodeTexA5I3(data, pal, row, 1, w); break;
+                case GX_TEXFMT_DIRECT: G3SIM_DecodeTexDirect(data, row, 1, w); break;
+                }
+            });
+            printf("[TEXTURE] downscaled %ux%u -> %ux%u for the GE\n", w, h, W, H);
+        } else {
+            // All other formats at native size use the indexed paths above.
+            G3SIM_DecodeTexDirect(src, out, w, h);
+        }
         if (out != image) {
             /* DS mirrored repeat: texel X in [w,2w) shows source texel 2w-1-X (same for T). */
             if (clutBytes)
@@ -564,7 +566,7 @@ static void BindTexture() {
         }
         sceKernelDcacheWritebackRange(entry->pixels, bytes);
         printf("[TEXTURE] decoded format=%u size=%ux%u offset=%u pal=%u bytes=%u\n", p.textureFormat, w, h,
-               p.textureOffset, s_texPlttBase, cacheBytes);
+               unsigned(p.textureOffset), unsigned(s_texPlttBase), cacheBytes);
         printf("[TEXTURE] repeat=%u,%u mirror=%u,%u color0=%u gpu=%ux%u\n", p.repeatS, p.repeatT, p.flipS,
                p.flipT, p.color0, W, H);
     }
@@ -572,8 +574,8 @@ static void BindTexture() {
     entry->lastBind = ++bindClock;
     // Classify on first particle use, even if another pass populated the cache.
     if (particlePass && !entry->checkedLight) {
-        entry->luminous = Lighting::luminous(entry->pixels, entry->clut, entry->psm == GU_PSM_T4, entry->w,
-                                             entry->h, entry->stride);
+        entry->luminous = Lighting::luminous(entry->pixels, entry->clut, entry->psm == GU_PSM_T4,
+                                             entry->w >> shift, entry->h >> shift, entry->stride);
         entry->checkedLight = true;
     }
     entry->queued = true;

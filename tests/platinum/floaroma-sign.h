@@ -30,7 +30,7 @@ static const struct ScriptEvent script[]={
 {840,842,PSP_CTRL_CIRCLE,-1,-1,0},
 {870,872,PSP_CTRL_CIRCLE,-1,-1,0},
 {900,902,PSP_CTRL_CIRCLE,-1,-1,0},
-{930,932,PSP_CTRL_CIRCLE,-1,-1,0},
+{930,932,PSP_CTRL_START,-1,-1,0}, /* Close the Journal if the save is several days old. */
 {960,962,PSP_CTRL_CIRCLE,-1,-1,0},
 {990,992,PSP_CTRL_CIRCLE,-1,-1,0},
 {1020,1022,PSP_CTRL_CIRCLE,-1,-1,0},
@@ -39,5 +39,5 @@ static const struct ScriptEvent script[]={
 {1110,1112,PSP_CTRL_CIRCLE,-1,-1,0},
 {1140,1142,PSP_CTRL_CIRCLE,-1,-1,0},
 {1170,1172,PSP_CTRL_CIRCLE,-1,-1,0},
-{1900,2500,PSP_CTRL_DOWN,-1,-1,0},
+{1900,1940,PSP_CTRL_DOWN,-1,-1,0},
 };

@@ -7,7 +7,7 @@
 #include <pspthreadman.h>
 #include <string.h>
 #include <stdio.h>
-extern void PSPNativeMemLog(const char *, ...);
+#include "../shared/memlog.h"
 
 #define STACK_PATTERN 0xCDCDCDCDu
 

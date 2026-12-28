@@ -24,7 +24,7 @@
 
 static int software = 1;
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 extern u32 s_SIM_sndcnt[16];
 extern u8 *s_SIM_sndsad[16];
 extern u16 s_SIM_sndtmr[16];
@@ -366,12 +366,12 @@ static void ApplyChannel(int v, const SasChan *c)
             int rk = __sceSasSetKeyOn(&s_core, v);
 #ifdef PSP_NATIVE_SAS_TRACE
             if (type <= 2 && st_hdrLogs < 10) { const u8 *h = c->sad - 12; u16 hrate = (u16)(h[2] | (h[3] << 8)), htimer = (u16)(h[4] | (h[5] << 8)), hls = (u16)(h[6] | (h[7] << 8)); u32 hll = (u32)h[8] | ((u32)h[9] << 8) | ((u32)h[10] << 16) | ((u32)h[11] << 24);
-                PSPNativeMemLog("[AUDIO-SAS] hdr v=%d fmt=%u loopflag=%u rate=%u timer=%u rate*timer=%u loopStart=%u loopLen=%u | chan period=%u pnt=%u len=%u", v, h[0], h[1], hrate, htimer, (u32)hrate * htimer, hls, hll, 0x10000u - c->tmr, c->pnt, c->len); st_hdrLogs++; }
+                PSPNativeMemLog("[AUDIO-SAS] hdr v=%d fmt=%u loopflag=%u rate=%u timer=%u rate*timer=%lu loopStart=%u loopLen=%lu | chan period=%u pnt=%u len=%lu", v, h[0], h[1], hrate, htimer, (u32)hrate * htimer, hls, hll, 0x10000u - c->tmr, c->pnt, c->len); st_hdrLogs++; }
             if (st_keyOns < 12 || rp < 0 || rt < 0 || rv < 0 || rk < 0)
 #else
             if (rp < 0 || rt < 0 || rv < 0 || rk < 0)
 #endif
-                PSPNativeMemLog("[AUDIO-SAS] keyon v=%d type=%d count=%u loop=%d pitch=%d vol=%d/%d rc pcm=%08x pitch=%08x vol=%08x key=%08x", v, type, s->count, s->loop, pitch, l, r, rp, rt, rv, rk);
+                PSPNativeMemLog("[AUDIO-SAS] keyon v=%d type=%d count=%lu loop=%d pitch=%d vol=%d/%d rc pcm=%08x pitch=%08x vol=%08x key=%08x", v, type, s->count, s->loop, pitch, l, r, rp, rt, rv, rk);
             s_cur[v].keyed = 1; s_cur[v].pitch = pitch; s_cur[v].vl = l; s_cur[v].vr = r;
             st_keyOns++;
         } else {
@@ -472,7 +472,7 @@ static int SasThread(SceSize args, void *argp)
         { static u32 g; int pk = 0; for (int i = 0; i < SAS_GRAIN * 2; i++) { int a = s_grain[i] < 0 ? -s_grain[i] : s_grain[i]; if (a > pk) pk = a; }
           if (pk > st_peak) st_peak = pk;
           if ((++g % 344) == 0) { int h[32]={0}; if (!software) __sceSasGetAllEnvelopeHeights(&s_core, h); int keyed = 0; for (int v = 0; v < 16; v++) keyed += s_cur[v].keyed;
-            PSPNativeMemLog("[AUDIO-SAS] grain %u peak %d keyed %d env0 %08x env1 %08x env2 %08x env3 %08x", g, st_peak, keyed, h[0], h[1], h[2], h[3]); st_peak = 0; } }
+            PSPNativeMemLog("[AUDIO-SAS] grain %lu peak %d keyed %d env0 %08x env1 %08x env2 %08x env3 %08x", g, st_peak, keyed, h[0], h[1], h[2], h[3]); st_peak = 0; } }
 #endif
         frac += grainNum; playTime += frac / SAS_RATE; frac %= SAS_RATE;
         st_threadUs += sceKernelGetSystemTimeLow() - t0; st_grains++;
@@ -538,7 +538,7 @@ void PSPNativeSasSnapshot(u32 cycles)
 void PSPNativeSasStatsLine(char *buf, unsigned len)
 {
     u32 fill = (s_snapW - s_snapR) & SNAP_MASK;
-    snprintf(buf, len, "[AUDIO-SAS] ready=%d fill=%u keyons=%u hits=%u miss=%u conv_kb=%u cache_kb=%u evict=%u halved=%u pitchclamp=%u skipped=%u dropsnap=%u underfeed=%u thread_us_per_grain=%u coreerr=%u",
+    snprintf(buf, len, "[AUDIO-SAS] ready=%d fill=%lu keyons=%lu hits=%lu miss=%lu conv_kb=%lu cache_kb=%lu evict=%lu halved=%lu pitchclamp=%lu skipped=%lu dropsnap=%lu underfeed=%lu thread_us_per_grain=%lu coreerr=%lu",
              s_ready, fill, st_keyOns, st_cacheHits, st_cacheMiss, st_convBytes >> 10, s_cacheBytes >> 10, st_evict, st_decimated, st_pitchClamp, st_skipped, st_dropSnaps, st_underfeed,
              st_grains ? st_threadUs / st_grains : 0, st_coreErr);
 }

@@ -12,7 +12,7 @@
 #include <nitro.h>
 #include <stdint.h>
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 
 extern u8 s_HW_MAIN_MEM_SYSTEM[], s_HW_BG_PLTT[], s_HW_OBJ_PLTT[], s_HW_DB_BG_PLTT[], s_HW_DB_OBJ_PLTT[];
 extern u8 s_HW_BG_VRAM[], s_HW_DB_BG_VRAM[], s_HW_OBJ_VRAM[], s_HW_DB_OBJ_VRAM[], s_HW_LCDC_VRAM[];
@@ -47,27 +47,45 @@ static void *Fix(const void *p, const char *who)
     return (void *)p;
 }
 
+// Resolve DS pointers before marking pages. The memory routines run
+// synchronously, including the copy before an async callback is invoked.
+extern void PSPNativeVramDirty(const void *, u32);
+static void *WriteTarget(void *p, const char *who, u32 size)
+{
+    void *dest = Fix(p, who);
+    if ((uintptr_t)dest - (uintptr_t)s_HW_LCDC_VRAM < 0xA4000)
+        PSPNativeVramDirty(dest, size);
+    return dest;
+}
+
 extern void __real_MIi_CpuClear32(u32 data, void *dest, u32 size);
-void __wrap_MIi_CpuClear32(u32 data, void *dest, u32 size) { __real_MIi_CpuClear32(data, Fix(dest, "MIi_CpuClear32"), size); }
+void __wrap_MIi_CpuClear32(u32 data, void *dest, u32 size) { __real_MIi_CpuClear32(data, WriteTarget(dest, "MIi_CpuClear32", size), size); }
 extern void __real_MIi_CpuClear16(u16 data, void *dest, u32 size);
-void __wrap_MIi_CpuClear16(u16 data, void *dest, u32 size) { __real_MIi_CpuClear16(data, Fix(dest, "MIi_CpuClear16"), size); }
+void __wrap_MIi_CpuClear16(u16 data, void *dest, u32 size) { __real_MIi_CpuClear16(data, WriteTarget(dest, "MIi_CpuClear16", size), size); }
 extern void __real_MIi_CpuClearFast(u32 data, void *dest, u32 size);
-void __wrap_MIi_CpuClearFast(u32 data, void *dest, u32 size) { __real_MIi_CpuClearFast(data, Fix(dest, "MIi_CpuClearFast"), size); }
+void __wrap_MIi_CpuClearFast(u32 data, void *dest, u32 size) { __real_MIi_CpuClearFast(data, WriteTarget(dest, "MIi_CpuClearFast", size), size); }
 extern void __real_MIi_CpuCopy16(const void *src, void *dest, u32 size);
-void __wrap_MIi_CpuCopy16(const void *src, void *dest, u32 size) { __real_MIi_CpuCopy16(Fix(src, "MIi_CpuCopy16"), Fix(dest, "MIi_CpuCopy16"), size); }
+void __wrap_MIi_CpuCopy16(const void *src, void *dest, u32 size) { __real_MIi_CpuCopy16(Fix(src, "MIi_CpuCopy16"), WriteTarget(dest, "MIi_CpuCopy16", size), size); }
 extern void __real_MIi_CpuCopy32(const void *src, void *dest, u32 size);
-void __wrap_MIi_CpuCopy32(const void *src, void *dest, u32 size) { __real_MIi_CpuCopy32(Fix(src, "MIi_CpuCopy32"), Fix(dest, "MIi_CpuCopy32"), size); }
+void __wrap_MIi_CpuCopy32(const void *src, void *dest, u32 size) { __real_MIi_CpuCopy32(Fix(src, "MIi_CpuCopy32"), WriteTarget(dest, "MIi_CpuCopy32", size), size); }
 extern void __real_MIi_CpuCopyFast(const void *src, void *dest, u32 size);
-void __wrap_MIi_CpuCopyFast(const void *src, void *dest, u32 size) { __real_MIi_CpuCopyFast(Fix(src, "MIi_CpuCopyFast"), Fix(dest, "MIi_CpuCopyFast"), size); }
+void __wrap_MIi_CpuCopyFast(const void *src, void *dest, u32 size) { __real_MIi_CpuCopyFast(Fix(src, "MIi_CpuCopyFast"), WriteTarget(dest, "MIi_CpuCopyFast", size), size); }
 extern void __real_MI_CpuCopy8(const void *src, void *dest, u32 size);
-void __wrap_MI_CpuCopy8(const void *src, void *dest, u32 size) { __real_MI_CpuCopy8(Fix(src, "MI_CpuCopy8"), Fix(dest, "MI_CpuCopy8"), size); }
+void __wrap_MI_CpuCopy8(const void *src, void *dest, u32 size) { __real_MI_CpuCopy8(Fix(src, "MI_CpuCopy8"), WriteTarget(dest, "MI_CpuCopy8", size), size); }
 extern void __real_MI_CpuFill8(void *dest, u32 data, u32 size);
-void __wrap_MI_CpuFill8(void *dest, u32 data, u32 size) { __real_MI_CpuFill8(Fix(dest, "MI_CpuFill8"), data, size); }
+void __wrap_MI_CpuFill8(void *dest, u32 data, u32 size) { __real_MI_CpuFill8(WriteTarget(dest, "MI_CpuFill8", size), data, size); }
 extern void __real_MI_DmaCopy16(u32 dmaNo, const void *src, void *dest, u32 size);
-void __wrap_MI_DmaCopy16(u32 dmaNo, const void *src, void *dest, u32 size) { __real_MI_DmaCopy16(dmaNo, Fix(src, "MI_DmaCopy16"), Fix(dest, "MI_DmaCopy16"), size); }
+void __wrap_MI_DmaCopy16(u32 dmaNo, const void *src, void *dest, u32 size) { __real_MI_DmaCopy16(dmaNo, Fix(src, "MI_DmaCopy16"), WriteTarget(dest, "MI_DmaCopy16", size), size); }
 extern void __real_MI_DmaCopy32(u32 dmaNo, const void *src, void *dest, u32 size);
-void __wrap_MI_DmaCopy32(u32 dmaNo, const void *src, void *dest, u32 size) { __real_MI_DmaCopy32(dmaNo, Fix(src, "MI_DmaCopy32"), Fix(dest, "MI_DmaCopy32"), size); }
+void __wrap_MI_DmaCopy32(u32 dmaNo, const void *src, void *dest, u32 size) { __real_MI_DmaCopy32(dmaNo, Fix(src, "MI_DmaCopy32"), WriteTarget(dest, "MI_DmaCopy32", size), size); }
 extern void __real_MI_DmaFill32(u32 dmaNo, void *dest, u32 data, u32 size);
-void __wrap_MI_DmaFill32(u32 dmaNo, void *dest, u32 data, u32 size) { __real_MI_DmaFill32(dmaNo, Fix(dest, "MI_DmaFill32"), data, size); }
+void __wrap_MI_DmaFill32(u32 dmaNo, void *dest, u32 data, u32 size) { __real_MI_DmaFill32(dmaNo, WriteTarget(dest, "MI_DmaFill32", size), data, size); }
 extern void __real_DC_FlushRange(const void *start, u32 size);
 void __wrap_DC_FlushRange(const void *start, u32 size) { __real_DC_FlushRange(Fix(start, "DC_FlushRange"), size); }
+
+extern void __real_MI_DmaCopy32Async(u32, const void *, void *, u32, MIDmaCallback, void *);
+void __wrap_MI_DmaCopy32Async(u32 id, const void *src, void *dest, u32 size, MIDmaCallback cb, void *arg)
+{
+    __real_MI_DmaCopy32Async(id, Fix(src, "MI_DmaCopy32Async"),
+                             WriteTarget(dest, "MI_DmaCopy32Async", size), size, cb, arg);
+}

@@ -116,6 +116,7 @@ static void FieldMap_VBlankCallback(void *fsys) {
     sub_02023910(ov01_021FA1D0(sub_0205F1A0(fieldSystem->mapObjectManager)));
 }
 
+extern void SSFieldResources(int active);
 BOOL FieldMap_Init(OverlayManager *man, int *state) {
     u32 offset = 0xDCE6A1;
     BOOL ret = FALSE;
@@ -123,6 +124,7 @@ BOOL FieldMap_Init(OverlayManager *man, int *state) {
 
     switch (*state) {
     case FIELD_MAP_INIT_STATE_RESET:
+        SSFieldResources(1);
 #ifndef SDK_BUILD_PSP
         FS_LoadOverlay(MI_PROCESSOR_ARM9, FS_OVERLAY_ID(ds_protect));
 #endif
@@ -267,6 +269,7 @@ BOOL FieldMap_Main(OverlayManager *man, int *state) {
 }
 
 BOOL FieldMap_Exit(OverlayManager *man, int *state) {
+    SSFieldResources(0);
     FieldSystem *fieldSystem;
     int offset = 0x2AAACF;
     fieldSystem = OverlayManager_GetArgs(man);
@@ -632,6 +635,8 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
         NNS_G3dGlbSetProjectionMtx(&view);
     }
 
+    extern void PSPNativeFieldGeometry(int active);
+    PSPNativeFieldGeometry(1);
     MapLoadManager_RenderLoadedMaps(fieldSystem->mapLoadManager, fieldSystem->modelAttributes);
 
     ov01_021F3C9C(fieldSystem->mapPropManager, fieldSystem->areaDataManager);
@@ -654,6 +659,7 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
 
     FieldEffectManager_Render(fieldSystem->fieldEffectManager);
     BillboardLists_Draw();
+    PSPNativeFieldGeometry(0);
 
     // Same here.
     MIi_CpuCopyFast((u32 *)&v0, (u32 *)&NNS_G3dGlb.projMtx, sizeof(MtxFx44));

@@ -1,5 +1,6 @@
 /* Resident native code, with actual SoulSilver overlay data lifetimes.
  * DS RAM addresses below are metadata only and are never dereferenced. */
+#include "../shared/memlog.h"
 #include <nitro.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@ static BOOL Supported(unsigned id){return bounds[id].supported||id==12||id==57||
 static void NativeStaticInit(unsigned id){
  /* ov57 (Ball Capsule) .sinit ov57_022378C0: load OVY_6 and OVY_7. */
  if(id==57){HandleLoadOverlay(6,2);HandleLoadOverlay(7,2);}
- if(id==12&&!sub_02039998()){extern void PSPNativeMemLog(const char*,...);PSPNativeMemLog("[SS-OVERLAY] ov12 sinit: loading OVY_18");HandleLoadOverlay(18,2);}
+ if(id==12&&!sub_02039998()){PSPNativeMemLog("[SS-OVERLAY] ov12 sinit: loading OVY_18");HandleLoadOverlay(18,2);}
 }
 static BOOL Valid(const FSOverlayInfo *o){
  if(!o||o->target!=MI_PROCESSOR_ARM9||o->header.id>=COUNT)return FALSE;
@@ -52,7 +53,7 @@ BOOL FS_LoadOverlayImage(FSOverlayInfo *o){
  const struct NativeRange*r=&ranges[id];
  if(r->dataEnd!=r->data)memcpy(r->data,initial[id],r->dataEnd-r->data);
  if(r->bssEnd!=r->bss)memset(r->bss,0,r->bssEnd-r->bss);
- state[id]=1;{extern void PSPNativeMemLog(const char*,...);PSPNativeMemLog("[SS-OVERLAY] native load id=%u data=%u bss=%u",id,(unsigned)(r->dataEnd-r->data),(unsigned)(r->bssEnd-r->bss));}return TRUE;
+ state[id]=1;{PSPNativeMemLog("[SS-OVERLAY] native load id=%u data=%u bss=%u",id,(unsigned)(r->dataEnd-r->data),(unsigned)(r->bssEnd-r->bss));}return TRUE;
 }
 BOOL FS_LoadOverlayImageAsync(FSOverlayInfo *o,FSFile *file){
  if(!file||file->pcFilePtr)return FALSE;

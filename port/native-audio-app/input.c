@@ -167,6 +167,11 @@ RTCResult RTC_GetDateTimeAsync(RTCDate *d, RTCTime *t, RTCCallback cb, void *arg
         return RTC_RESULT_ILLEGAL_STATUS;
     if (!d || !t || !cb)
         return RTC_RESULT_ILLEGAL_PARAMETER;
+#ifdef PSP_NATIVE_SCRIPTED_INPUT
+    // Keep field lighting and Journal age reproducible across replay runs.
+    *d = (RTCDate){26, 12, 27, 0}; // Sunday
+    *t = (RTCTime){12, 0, 0};
+#else
     ScePspDateTime now;
     if (sceRtcGetCurrentClockLocalTime(&now) < 0)
         return RTC_RESULT_FATAL_ERROR;
@@ -174,6 +179,7 @@ RTCResult RTC_GetDateTimeAsync(RTCDate *d, RTCTime *t, RTCCallback cb, void *arg
         return RTC_RESULT_ILLEGAL_PARAMETER;
     *d = (RTCDate){now.year - 2000, now.month, now.day, sceRtcGetDayOfWeek(now.year, now.month, now.day)};
     *t = (RTCTime){now.hour, now.minute, now.second};
+#endif
     rtcReads++;
     cb(RTC_RESULT_SUCCESS, arg);
     return RTC_RESULT_SUCCESS;

@@ -4657,3 +4657,27 @@ diff -ruN a/src/battle/battle_command.c b/src/battle/battle_command.c
          if (expShareMonsCnt) {
              ctx->gainedExp = (totalExp / 2) / expMonsCnt;
              if (ctx->gainedExp == 0) {
+--- a/src/register_hall_of_fame.c
++++ b/src/register_hall_of_fame.c
+@@ -2467,10 +2467,15 @@
+     if (!G3X_IsGeometryBusy()) {
+         G3X_Reset();
+-        NNS_G3dGePushMtx();
+-        RegisterHallOfFame_SpotlightsTask_G3Commit(data->spotlightsTask);
+-        NNS_G3dGePopMtx(1);
+-        NNS_G3dGePushMtx();
+-        RegisterHallOfFame_ConfettiTask_G3Commit(data->confettiTask);
+-        NNS_G3dGePopMtx(1);
++        if (data->spotlightsTask != NULL) {
++            NNS_G3dGePushMtx();
++            RegisterHallOfFame_SpotlightsTask_G3Commit(data->spotlightsTask);
++            NNS_G3dGePopMtx(1);
++        }
++        if (data->confettiTask != NULL &&
++            ((RegisterHofConfettiEmitterTaskData *)SysTask_GetData(data->confettiTask))->requestPushGxCommand) {
++            NNS_G3dGePushMtx();
++            RegisterHallOfFame_ConfettiTask_G3Commit(data->confettiTask);
++            NNS_G3dGePopMtx(1);
++        }
+         G3_SwapBuffers(GX_SORTMODE_MANUAL, GX_BUFFERMODE_Z);
+     }

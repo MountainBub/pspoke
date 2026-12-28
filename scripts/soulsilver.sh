@@ -6,7 +6,7 @@ ROM="$1"; DEV="${2:-0}"
 phase_base; phase_generated; phase_services; phase_libraries
 C="$T/soulsilver-native-core"; P="$C/nitromain-perf"
 
-F="$T/soulsilver-native-assets/render-fastcompare"
+F="$T/soulsilver-native-assets/renderer"
 
 if ! done_ soulsilver-prepare; then
   log "Preparing the HeartGold/SoulSilver decompilation"
@@ -64,14 +64,14 @@ step ss-menu-layout bash -c "cd '$C' && bash rebuild_game_object.sh src/ss_start
 step ss-qol          bash -c "cd '$C' && for f in 'src/text.c text.o none' 'src/item.c item.o none' 'src/pokemon.c pokemon.o none' 'src/script_manager.c script_manager.o none' 'src/scrcmd_c.c scrcmd_c.o none' 'src/move.c move.o none' 'src/party_menu_items.c party_menu_items.o none' 'src/field/scrcmd_message.c field__scrcmd_message.o 1'; do bash rebuild_game_object.sh \$f || exit 1; done"
 log "Linking SoulSilver EBOOT (DEV=$DEV)"
 step ss-layout-overlay make -C "$P" overlay.o
-step ss-network make -C "$T/native-audio-app" ss_wm.o power.o
-cp -f "$T/native-audio-app/"{ss_wm,power}.o "$P/"
+step ss-network make -C "$T/native-audio-app" ss_wm.o power.o vram_dirty.o
+cp -f "$T/native-audio-app/"{ss_wm,power,vram_dirty}.o "$P/"
 step ss-sound-engine make -C "$T/native-sound-audio" audio_backend.o audio_engine.o sas_out.o
 cp -f "$T/native-sound-audio/"{audio_backend,audio_engine,sas_out}.o "$P/"
 cp -f "$T/native-render-opt/native_gpu.o" "$T/native-render-opt/GPU2D_Soft.o" "$F/"
 rm -f "$F"/{render-gu2d,g3_backend,frontend,g3_handler,window_adapter}.o "$F/libnative-render-gu2d.a"
 step ss-renderer     bash -c "cd '$F' && make DEV='$DEV' libnative-render-gu2d.a window_adapter.o"
 cp -f "$F/libnative-render-gu2d.a" "$P/libss-render.a"; cp -f "$F/window_adapter.o" "$P/window_adapter.o"
-rm -f "$P"/{frame,main,osk,ss_memlog,romfs,input,fieldmap_native}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
+rm -f "$P"/{mi_hwaddr,frame,main,osk,ss_memlog,romfs,input,fieldmap_native}.o "$P"/diag_*.o "$P/ss-native-main.elf" "$P/ss-native-main.prx" "$P/EBOOT.PBP" "$P/PARAM.SFO"
 step ss-app          make -C "$P" PSP_EBOOT_TITLE="SoulSilver v$(cat "$ROOT/VERSION")" PSP_NATIVE_PROBE_FRAMES=0 PSP_NATIVE_PLAY=1 DEV="$DEV" $(art_args soulsilver "$P")
 finish_build "$P"

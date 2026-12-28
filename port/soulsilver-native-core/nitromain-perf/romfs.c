@@ -41,79 +41,34 @@ static unsigned char *tables, *fat, *fnt;
 static u32 romSize, fatSize, fntSize, dirCount, currentDir, dma;
 static BOOL ready;
 static FILE *romStream;
-/* ---- ROM block cache (see the identical cache in native-audio-app/services/romfs.c) --------------
+/* ---- Shared ROM block cache --------------
  * SoulSilver reloads NARC members (e.g. the Bag item icon per cursor step) from the shared ROM handle,
  * re-reading each NARC's BTAF/BTNF/GMIF header every time. This LRU of 16 KiB ROM-aligned blocks turns
  * repeated reads into memcpy. ROM is read-only so blocks never go stale (cleared on FS_End). Absolute
  * offset keyed. SSRaw_FS_ReadFile runs under SSRomLock, so the cache needs no extra locking. Build with
  * -DNO_ROM_CACHE to disable. */
 #ifndef NO_ROM_CACHE
+#include <pspsysmem.h>
 #define OPT_ROM_CACHE 1
 #define ROM_CACHE_BLOCK 0x4000u
 #define ROM_CACHE_BLOCKS 32
-#include "../../shared/rom_read.h"
+#endif
 static FILE *OpenRomStream(void) {
     FILE *stream = fopen(romPath, "rb");
+#ifdef OPT_ROM_CACHE
     if (stream)
         setvbuf(stream, NULL, _IOFBF, ROM_CACHE_BLOCK);
+#endif
     return stream;
 }
-static unsigned char romCache[ROM_CACHE_BLOCKS][ROM_CACHE_BLOCK] __attribute__((aligned(16)));
-static u32 romCacheTag[ROM_CACHE_BLOCKS];
-static u32 romCacheLen[ROM_CACHE_BLOCKS];
-static u32 romCacheLRU[ROM_CACHE_BLOCKS];
-static u32 romCacheClock;
-static int romCacheInit;
-#define CACHE_EMPTY 0xffffffffu
-static s32 RomCachedRead(u32 pos, void *dst, u32 len) {
-    if (!romCacheInit) {
-        for (int i = 0; i < ROM_CACHE_BLOCKS; i++)
-            romCacheTag[i] = CACHE_EMPTY;
-        romCacheInit = 1;
-    }
-    unsigned char *out = dst;
-    u32 done = 0;
-    while (done < len) {
-        u32 p = pos + done, base = p & ~(ROM_CACHE_BLOCK - 1);
-        int slot = -1;
-        for (int i = 0; i < ROM_CACHE_BLOCKS; i++)
-            if (romCacheTag[i] == base) {
-                slot = i;
-                break;
-            }
-        if (slot < 0) {
-            slot = 0;
-            for (int i = 1; i < ROM_CACHE_BLOCKS; i++)
-                if (romCacheLRU[i] < romCacheLRU[slot])
-                    slot = i;
-            u32 want = ROM_CACHE_BLOCK;
-            if ((uint64_t)base + want > romSize)
-                want = romSize > base ? romSize - base : 0;
-            static unsigned seen;
-            extern int PSPNativeResumedSince(unsigned *);
-            romCacheTag[slot] = CACHE_EMPTY;
-            if (!FillRomBlock(&romStream, OpenRomStream, romCache[slot], base, want, 1,
-                              PSPNativeResumedSince(&seen)))
-                return done ? (s32)done : -1;
-            romCacheTag[slot] = base;
-            romCacheLen[slot] = want;
-        }
-        romCacheLRU[slot] = ++romCacheClock;
-        u32 off = p - base;
-        if (off >= romCacheLen[slot])
-            break;
-        u32 avail = romCacheLen[slot] - off, chunk = len - done;
-        if (chunk > avail)
-            chunk = avail;
-        memcpy(out + done, romCache[slot] + off, chunk);
-        done += chunk;
-        if (romCacheLen[slot] < ROM_CACHE_BLOCK)
-            break;
-    }
-    return (s32)done;
-}
+#define PSPOKE_FIELD_CACHE
+#include "../../shared/rom_cache.h"
+#include "../../shared/rom_file.h"
+void SSFieldResources(int active) {
+#ifdef OPT_ROM_CACHE
+    inField = active;
 #endif
-static u32 streamPos;
+}
 typedef struct RomHandle {
     struct RomHandle *next;
     FSFile *owner;
@@ -163,14 +118,10 @@ void FS_End(void) {
     if (romStream)
         fclose(romStream);
     romStream = NULL;
-    streamPos = 0;
     free(tables);
     tables = fat = fnt = NULL;
     ready = FALSE;
-#ifdef OPT_ROM_CACHE
-    for (int i = 0; i < ROM_CACHE_BLOCKS; i++)
-        romCacheTag[i] = CACHE_EMPTY;
-#endif
+    ResetRomCache();
     memset(&archive, 0, sizeof(archive));
 }
 void FS_Init(u32 channel) {
@@ -216,7 +167,6 @@ void FS_Init(u32 channel) {
         return;
     }
     romStream = stream;
-    streamPos = (u32)ftell(stream);
     dirCount = U16(fnt + 6);
     if (!dirCount || dirCount > 4096 || dirCount * 8 > fntSize) {
         FS_End();
@@ -388,13 +338,7 @@ BOOL FS_OpenFileDirect(FSFile *f, FSArchive *a, u32 top, u32 bottom, u32 index) 
     h->next = handles;
     handles = h;
     f->pcFilePtr = (FILE *)h;
-    f->arc = a;
-    f->stat = FS_FILE_STATUS_IS_FILE;
-    f->error = FS_RESULT_SUCCESS;
-    f->prop.file.own_id = index;
-    f->prop.file.top = top;
-    f->prop.file.bottom = bottom;
-    f->prop.file.pos = top;
+    RomFileInit(f, a, top, bottom, index);
     return TRUE;
 }
 BOOL FS_OpenFileFast(FSFile *f, FSFileID id) {
@@ -417,19 +361,15 @@ BOOL FS_CloseFile(FSFile *f) {
     return TRUE;
 }
 s32 FS_ReadFile(FSFile *f, void *dst, s32 len) {
-    if (!ready || !FindHandle(f) || !dst || len < 0)
+    if (!ready || !FindHandle(f) || !romStream)
         return -1;
-    if (f->prop.file.pos < f->prop.file.top || f->prop.file.pos > f->prop.file.bottom)
+    len = RomReadLength(f, dst, len);
+    if (len < 0)
         return -1;
-    u32 rest = f->prop.file.bottom - f->prop.file.pos;
-    if ((u32)len > rest)
-        len = rest;
 #ifdef OPT_ROM_CACHE
-    /* Absolute-offset cache; leaves romStream's real position wherever the last block read ended, so mark
-       streamPos unknown (every RomCachedRead miss fseeks anyway). */
+    // The cache owns the physical stream offset.
     {
         s32 n = RomCachedRead(f->prop.file.pos, dst, (u32)len);
-        streamPos = 0xffffffffu;
         if (n < 0) {
             f->error = FS_RESULT_FAILURE;
             return -1;
@@ -439,37 +379,7 @@ s32 FS_ReadFile(FSFile *f, void *dst, s32 len) {
         return n;
     }
 #else
-    {
-        static unsigned seen;
-        extern int PSPNativeResumedSince(unsigned *);
-        if (PSPNativeResumedSince(&seen)) {
-            FILE *s = fopen(romPath, "rb");
-            if (s) {
-                fclose(romStream);
-                romStream = s;
-                streamPos = 0xffffffffu;
-            } else {
-                f->error = FS_RESULT_FAILURE;
-                return -1;
-            }
-        }
-    }
-    clearerr(romStream);
-    if (streamPos != f->prop.file.pos) {
-        if (fseek(romStream, (long)f->prop.file.pos, SEEK_SET)) {
-            f->error = FS_RESULT_FAILURE;
-            return -1;
-        }
-        streamPos = f->prop.file.pos;
-    }
-    size_t n = fread(dst, 1, len, romStream);
-    f->prop.file.pos += n;
-    streamPos += n;
-    if (ferror(romStream)) {
-        f->error = FS_RESULT_FAILURE;
-        return -1;
-    }
-    f->error = FS_RESULT_SUCCESS;
+    s32 n = RomReadUncached(f, dst, len, &romStream, OpenRomStream);
     return n;
 #endif
 }
@@ -492,21 +402,7 @@ s32 FS_WriteFileAsync(FSFile *f, const void *src, s32 len) {
 BOOL FS_SeekFile(FSFile *f, s32 offset, FSSeekFileMode mode) {
     if (!ready || !FindHandle(f))
         return FALSE;
-    int64_t pos = offset;
-    if (mode == FS_SEEK_SET)
-        pos += f->prop.file.top;
-    else if (mode == FS_SEEK_CUR)
-        pos += f->prop.file.pos;
-    else if (mode == FS_SEEK_END)
-        pos += f->prop.file.bottom;
-    else
-        return FALSE;
-    if (pos < f->prop.file.top)
-        pos = f->prop.file.top;
-    if (pos > f->prop.file.bottom)
-        pos = f->prop.file.bottom;
-    f->prop.file.pos = pos;
-    return TRUE;
+    return RomFileSeek(f, offset, mode);
 }
 BOOL FS_ChangeDir(const char *path) {
     u32 id;

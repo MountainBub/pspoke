@@ -22,7 +22,7 @@
 #ifndef PSP_NATIVE_QOL_TEST_MODE
 #define PSP_NATIVE_QOL_TEST_MODE 0
 #endif
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 BOOL __real_Repel_UpdateSteps(SaveData *saveData, FieldSystem *fieldSystem);
 static int sSetup;
 

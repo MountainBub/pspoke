@@ -9,9 +9,10 @@ extern "C" void *PSPNativeGUGetMemory(unsigned);
 extern "C" void PSPNativeFatal(const char *);
 extern "C" void PSPNativeGUTextureFence();
 #include "g3_vtx.h"
+#include "texture_reduction.h"
 // Spear Pillar exceeds 2048 triangles in a single batch. A flush mid-list
 // prevents geometry reuse, forcing the CPU to decode it again next frame.
-#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
+#if defined(PSPOKE_FULLDEX)
 static constexpr unsigned chunkCapacity = 4096 * 3;
 #else
 static constexpr unsigned chunkCapacity = 2048 * 3;
@@ -23,8 +24,8 @@ extern "C" void G3SIM_FlushArray();
 extern "C" void G3SIM_ChunkAlloc() {
     G3SIM_FlushArray();
 }
-#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
-bool spearCoverage;
+#ifdef PSPOKE_FULLDEX
+bool captureCoverage;
 static bool reducedCoverage;
 static unsigned captureBatches;
 #ifdef PSP_NATIVE_DEV
@@ -32,12 +33,12 @@ unsigned spearReducedFrames;
 #endif
 // A dense particle section precedes the sparse, fill-limited flashes.
 // Keep the lower pass count stable across consecutive flashes to avoid flicker.
-void SpearFinishCapture(unsigned waitUs) {
+void FinishDisplayCapture(unsigned waitUs) {
     static bool sawDense;
     static unsigned sparseFrames;
-    if (!spearCoverage || !captureBatches || captureBatches > 12)
+    if (!captureCoverage || !captureBatches || captureBatches > 12)
         sparseFrames = 0;
-    if (!spearCoverage) {
+    if (!captureCoverage) {
         sawDense = reducedCoverage = false;
     } else if (captureBatches > 12) {
         sawDense |= captureBatches >= 32;
@@ -187,15 +188,16 @@ extern "C" void G3SIM_AddVtx(G3SIM_Vertex_t *v) {
         G3SIM_FlushArray(); /* full chunk: draw it and continue (see G3SIM_ChunkAlloc) */
 
     // libntr's current shader sets W=1; x/y already underwent CPU perspective divide.
-    *g3ChunkPtr++ = {v->s * s_texImageParam.textureSSize,
-                     v->t * s_texImageParam.textureTSize,
+    unsigned shift = TextureReduction::shift(s_texImageParam.textureSSize, s_texImageParam.textureTSize);
+    *g3ChunkPtr++ = {v->s * (s_texImageParam.textureSSize >> shift),
+                     v->t * (s_texImageParam.textureTSize >> shift),
                      channel(v->r) | (channel(v->g) << 8) | (channel(v->b) << 16) | (channel(v->a) << 24),
                      128.0f + v->x * 128.0f,
                      96.0f - v->y * 96.0f,
                      v->z * 32767.0f + 32768.0f};
     g3ChunkLeft--;
 }
-#include "texture_cache.h"
+#include "texture_cache.inc"
 
 #ifdef G3_STREAM_HASH
 static unsigned streamHash = 2166136261u, streamVertices = 0;
@@ -217,7 +219,9 @@ extern "C" void PSPNativeVertexTrace(unsigned frame) {
 static void TraceVertices(const GuVertex *, unsigned) {}
 #endif
 
-extern "C" unsigned g3DrawUs = 0, g3DrawN = 0;
+extern "C" {
+unsigned g3DrawUs = 0, g3DrawN = 0;
+}
 unsigned g3HwDrawAll = 0;
 /* DS rendering order: all opaque polygons of a frame are drawn first, translucent ones after, in
    submission order, and translucent polygons do not write depth unless polygon attribute bit 11
@@ -510,8 +514,8 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
         sceGuStencilOp(GU_KEEP, GU_KEEP, GU_REPLACE);
         unsigned first = 0, end = 8;
         bool grouped = false, compact = false;
-#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
-        if (spearCoverage) {
+#ifdef PSPOKE_FULLDEX
+        if (captureCoverage) {
             ++captureBatches;
 #ifdef PSP_NATIVE_DEV
             if (reducedCoverage && captureBatches == 1)
@@ -546,8 +550,8 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
         }
 #endif
         // RGB is masked for coverage draws. No destination colour blend is needed.
-#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
-        if (spearCoverage && first < end)
+#ifdef PSPOKE_FULLDEX
+        if (captureCoverage && first < end)
             sceGuDisable(GU_BLEND);
 #endif
         for (unsigned k = first; k < end; ++k) {
@@ -563,8 +567,8 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
             sceGuStencilFunc(GU_GREATER, ref, 0xFF);
             sceGuDrawArray(GU_TRIANGLES, vtype, count, nullptr, submitted);
         }
-#if defined(PSPOKE_FULLDEX) && !defined(PSPOKE_SOULSILVER)
-        if (spearCoverage && first < end)
+#ifdef PSPOKE_FULLDEX
+        if (captureCoverage && first < end)
             sceGuEnable(GU_BLEND);
 #endif
         sceGuPixelMask(0);

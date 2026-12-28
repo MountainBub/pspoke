@@ -59,7 +59,7 @@ static unsigned sStateFrames;
 #define OSK_NO_SHOW_LIMIT 1200
 #define OSK_ABANDON_LIMIT 1800
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 
 /* Length of a NUL-terminated UTF-16 string, without pulling in wide-char libc. */
 static int Utf16Len(const unsigned short *s) {

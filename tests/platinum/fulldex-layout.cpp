@@ -26,6 +26,7 @@ enum {
     GU_ONE_MINUS_SRC_ALPHA,
     GU_VERTEX_16BIT = 8,
     GU_TRANSFORM_2D = 16,
+    GU_PSM_5650 = 66,
     GU_TEXTURE_16BIT = 32
 };
 static unsigned frames;
@@ -277,7 +278,7 @@ void sceGuDrawArray(int, int flags, int count, void *, const void *vertices) {
 }
 using u8 = uint8_t;
 constexpr int fieldSharpness = 0, displayOffset = 0;
-constexpr unsigned VRAM_ENGINE[] = {0x158000, 0x188000}, GU_PSM_5650 = 66, GU_TEXTURE_32BITF = 128,
+constexpr unsigned VRAM_ENGINE[] = {0x158000, 0x188000}, GU_TEXTURE_32BITF = 128,
                    GU_VERTEX_32BITF = 256, GU_EQUAL = 512;
 void sceKernelDcacheWritebackRange(const void *, unsigned) {}
 void sceGuDrawBufferList(int, void *, int) {}
@@ -293,6 +294,7 @@ void *sceGeEdramGetAddr() {
 }
 void DrawBrightness(unsigned, unsigned, s16, s16) {}
 #ifdef PSPOKE_SOULSILVER
+#include "../../port/soulsilver-native-assets/renderer/transition.h"
 static bool soulSilverWide = true;
 #endif
 #include "../../port/native-stack-render/fulldex.h"
@@ -305,7 +307,25 @@ static void verify(int upper, int lower, int highlights = 0) {
 }
 int main() {
     using FullDex::Canvas;
+    assert(!FullDex::levelPanel());
 #ifdef PSPOKE_SOULSILVER
+    SSTransition intro;
+    auto bitmap = [&](unsigned frame, bool identity = true) {
+        assert(!intro.update(frame, 0x10803, 0, 0x89, 0x4887, identity));
+        return intro.visible;
+    };
+    assert(!bitmap(0));
+    assert(intro.update(1, 0x10108, 0xc0320c04, 0x80, 0, true));
+    assert(bitmap(5) && bitmap(40));
+    assert(!bitmap(41, false) && !bitmap(42));
+    assert(intro.update(43, 0x10108, 0xc0320c04, 0x80, 0, true));
+    assert(!bitmap(60));
+    assert(CaptureBlendSupported(0xa0108, 0xc0320d05, 4));
+    assert(CaptureBlendSupported(0xa0108, 0xc0320f03, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc0321103, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc1320d05, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc0320d05, 0));
+    assert(!CaptureBlendSupported(0x10108, 0xc0320d05, 4));
     verify(1, 1);
     for (int scene : {SSBag, SSPhone, SSMap, SSPair}) {
         SSLayout(scene, 0);
@@ -548,15 +568,15 @@ int main() {
     FullDex::hud = nullptr;
     FullDex::world = nullptr;
     FullDexPair();
-    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc0320c04, 4));
     verify(1, 1);
-    SpearHistory history;
-    unsigned bank[SpearHistory::bytes / 4096] = {};
+    CaptureHistory history;
+    unsigned bank[CaptureHistory::bytes / 4096] = {};
     history.observe(bank);
     assert(!history.valid);
     history.valid = true;
     const unsigned first = history.previous(), second = history.next();
-    assert(first + SpearHistory::bytes <= second);
+    assert(first + CaptureHistory::bytes <= second);
     history.advance();
     assert(history.previous() == second && history.next() == first);
     history.advance();
@@ -566,13 +586,13 @@ int main() {
     history.observe(bank);
     assert(!history.valid);
     FullDexSpearPillar();
-    assert(SpearBlurSupported(0xa0108, 0xc0320c04, 4));
-    assert(!SpearBlurSupported(0xa0108, 0xc1320c04, 4)); // raw 3D
-    assert(!SpearBlurSupported(0xa0108, 0xc0320010, 4)); // seed
-    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 0)); // C unmapped
-    assert(!SpearBlurSupported(0x10108, 0xc0320c04, 4)); // normal display
+    assert(CaptureBlendSupported(0xa0108, 0xc0320c04, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc1320c04, 4)); // raw 3D
+    assert(!CaptureBlendSupported(0xa0108, 0xc0320010, 4)); // seed
+    assert(!CaptureBlendSupported(0xa0108, 0xc0320c04, 0)); // C unmapped
+    assert(!CaptureBlendSupported(0x10108, 0xc0320c04, 4)); // normal display
     verify(1, 1);
-    assert(!SpearBlurSupported(0xa0108, 0xc0320c04, 4));
+    assert(!CaptureBlendSupported(0xa0108, 0xc0320c04, 4));
     FullDexParty();
     verify(2, 0);
     FullDexYesNo();

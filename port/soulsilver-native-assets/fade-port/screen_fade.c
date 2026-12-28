@@ -1,3 +1,4 @@
+#include "../../shared/memlog.h"
 #include "screen_fade.h"
 
 #include <string.h>
@@ -110,7 +111,6 @@ void StartScreenFade(enum FadeMode mode, enum FadeType typeMain, enum FadeType t
        wipe routines are ported, an unimplemented type becomes the brightness fade in
        the same direction (even = out, odd = in), so the game keeps going. */
     {
-        extern void PSPNativeMemLog(const char *, ...);
         enum FadeType origMain = typeMain, origSub = typeSub;
         if ((unsigned)typeMain >= 10 || !sScreenFadeFuncs[typeMain]) typeMain = (typeMain & 1) ? FADE_TYPE_BRIGHTNESS_IN : FADE_TYPE_BRIGHTNESS_OUT;
         if ((unsigned)typeSub >= 10 || !sScreenFadeFuncs[typeSub]) typeSub = (typeSub & 1) ? FADE_TYPE_BRIGHTNESS_IN : FADE_TYPE_BRIGHTNESS_OUT;

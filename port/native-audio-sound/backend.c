@@ -63,7 +63,7 @@ extern unsigned PSPNativeAudioOutFill(void);
 extern unsigned PSPNativeAudioOutTargetFill(void);
 extern unsigned PSPNativeAudioOutCapacity(void);
 extern void PSPNativeAudioOutStats(unsigned *, unsigned *, unsigned *, unsigned *);
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 #ifdef PSP_NATIVE_AUDIO_WAV
 extern void PSPNativeAudioDump(const short *interleaved, unsigned frames);
 #endif

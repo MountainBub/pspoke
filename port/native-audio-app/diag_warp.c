@@ -18,10 +18,10 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "field_task.h"
+#include "field/field_system.h"
 #if defined(GIVE_UG) || defined(GIVE_ITEM) || defined(TEACH_MOVE) || defined(ALL_BADGES) ||                  \
     defined(GIVE_MON) || defined(FORCE_WEATHER)
 #include "bag.h"
-#include "field/field_system.h"
 #include "heap.h"
 #include "party.h"
 #include "pokemon.h"
@@ -33,17 +33,28 @@
 #include "underground.h"
 #endif
 #ifdef WARP_UNDERGROUND
-#include "field/field_system.h"
+#include <nitro/wm.h>
 #include "map_object.h"
 #endif
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 extern BOOL __real_FieldTask_Run(FieldSystem *fieldSystem);
 extern void FieldTask_StartMapChangeFull(FieldTask *task, int mapHeaderID, int warpId, int x, int z, int dir);
 #ifdef WARP_UNDERGROUND
 /* Declared here rather than via field_map_change.h, whose FieldTask_StartMapChangeFull takes an enum. */
 extern struct MapChangeUndergroundContext *MapChangeUndergroundContext_New(FieldSystem *fieldSystem);
 extern BOOL FieldTask_MapChangeToUnderground(FieldTask *task);
+
+/* WirelessManager registers this callback after WM initialization succeeds.
+ * Only count registrations after the Underground transition has started. */
+static BOOL undergroundStarted;
+extern WMErrCode __real_WM_SetIndCallback(WMCallbackFunc callback);
+WMErrCode __wrap_WM_SetIndCallback(WMCallbackFunc callback) {
+    WMErrCode rc = __real_WM_SetIndCallback(callback);
+    if (undergroundStarted && callback && rc == WM_ERRCODE_SUCCESS)
+        puts("[DIAG] Underground WM initialized");
+    return rc;
+}
 #endif
 
 /* Tick 1 queues the map change as a child task and yields; tick 2 (after the change finished)
@@ -132,7 +143,7 @@ static BOOL DiagWarpTask(FieldTask *task) {
         FieldTask_StartMapChangeFull(task, map, -1, x, z, dir);
         return FALSE;
     }
-    printf("[DIAG] warp done\n");
+    printf("[DIAG] warp done at map %d\n", (int)FieldTask_GetFieldSystem(task)->location->mapHeaderID);
     return TRUE;
 }
 
@@ -152,9 +163,9 @@ BOOL __wrap_FieldTask_Run(FieldSystem *fieldSystem) {
         FieldSystem_CreateTask(fieldSystem, DiagWarpTask, NULL);
     }
 #ifdef WARP_UNDERGROUND
-    static int idle, entered;
-    if (done && !entered && !FieldSystem_IsRunningTask(fieldSystem) && ++idle == 60) {
-        entered = 1;
+    static int idle;
+    if (done && !undergroundStarted && !FieldSystem_IsRunningTask(fieldSystem) && ++idle == 60) {
+        undergroundStarted = TRUE;
         printf("[DIAG] entering the Underground\n");
         struct MapChangeUndergroundContext *ctx = MapChangeUndergroundContext_New(fieldSystem);
 #ifdef UG_POS

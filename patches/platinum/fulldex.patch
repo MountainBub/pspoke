@@ -329,7 +329,7 @@
  
      if (fieldSystem->unk_20 == 1) {
          if (FieldMap_InDistortionWorld(fieldSystem) == TRUE) {
-@@ -691,3 +701,9 @@
+@@ -691,3 +701,11 @@
      PokeRadar_ClearIfAllOutOfView(fieldSystem);
 +    // Only skip geometry submission. Keep the field task scheduler and
 +    // buffer swap running throughout the Gym Leader introduction.
@@ -337,11 +337,14 @@
 +    if (expand && FullDexKeepLeaderWorld()) {
 +        goto fieldTasks;
 +    }
++    extern void PSPNativeFieldGeometry(int active);
++    PSPNativeFieldGeometry(1);
      LandDataManager_RenderLoadedMaps(fieldSystem->landDataMan, fieldSystem->areaModelAttrs);
  
-@@ -722,6 +738,10 @@
+@@ -722,6 +740,11 @@
      }
  
++    PSPNativeFieldGeometry(0);
 +fieldTasks:
      ov5_021D1B18(fieldSystem->unk_04->unk_04);
 +    if (expand) {

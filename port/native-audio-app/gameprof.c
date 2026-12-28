@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include "system.h"
 extern unsigned g3ProfUs;
-extern void PSPNativeMemLog(const char *, ...);
+#include "../shared/memlog.h"
 enum {
     B_APP,
     B_TASK_MAIN,

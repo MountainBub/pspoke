@@ -31,7 +31,7 @@
 /* Steady-state fill the producer aims for: ~2 frames of video at 30 fps. */
 #define TARGET_FILL   1024              /* 64 ms: two video frames of slack */
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 extern int PSPNativeSoundSilent;   /* backend.c: 1 = sound off */
 
 static short s_ring[RING_FRAMES * 2];

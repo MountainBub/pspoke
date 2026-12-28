@@ -11,7 +11,7 @@
 #include "pokemon.h"
 #include "constants/pokemon.h"
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 extern BOOL __real_HandleDaycareStep(Daycare *dayCare, Party *party, FieldSystem *fieldSystem);
 
 BOOL __wrap_HandleDaycareStep(Daycare *dayCare, Party *party, FieldSystem *fieldSystem)

@@ -24,7 +24,7 @@
 #include "save_vars_flags.h"
 #include "sys_vars.h"
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 extern BOOL __real_HandleDaycareStep(Daycare *dayCare, Party *party, FieldSystem *fieldSystem);
 #ifndef GIVE_LEVEL
 #define GIVE_LEVEL 10
@@ -33,6 +33,22 @@ extern BOOL __real_HandleDaycareStep(Daycare *dayCare, Party *party, FieldSystem
 #ifdef GIVE_SPECIES
 #include "script_pokemon_util.h"
 #include "map_header.h"
+#include "unk_020755E8.h"
+
+/* The Bag loads overlay 15 even when the player never starts an evolution.
+ * Observe the task created by the game's start menu and its target species. */
+extern __typeof__(sub_02075A7C) __real_sub_02075A7C;
+EvolutionTaskData *__wrap_sub_02075A7C(Party *party, Pokemon *mon, int species, Options *options,
+                                      u32 arg4, Pokedex *dex, Bag *bag, GameStats *stats,
+                                      u32 condition, u32 arg9, enum HeapID heap)
+{
+    EvolutionTaskData *task = __real_sub_02075A7C(party, mon, species, options, arg4, dex, bag,
+                                                  stats, condition, arg9, heap);
+    if (task)
+        PSPNativeMemLog("[DIAG] evolution started (target %d)", species);
+    return task;
+}
+
 static void DiagGiveSpecies(Party *party, FieldSystem *fieldSystem)
 {
     if (Party_GetCount(party) < PARTY_SIZE) {

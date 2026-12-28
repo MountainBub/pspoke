@@ -12,6 +12,7 @@
  * PSP_NATIVE_MEMLOG=1 also mirrors every line into a plain text file next to
  * the EBOOT on the memory stick, because printf goes nowhere on real hardware.
  */
+#include "../shared/memlog.h"
 #include <pspkernel.h>
 #include <pspsysmem.h>
 #include <malloc.h>

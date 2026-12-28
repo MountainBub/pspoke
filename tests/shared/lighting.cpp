@@ -1,3 +1,9 @@
+#ifdef __PSP__
+#include <nitro/types.h>
+#else
+#include <cstdint>
+using u32 = std::uint32_t;
+#endif
 #include "../../port/native-stack-render/lighting.h"
 #include <cassert>
 
@@ -18,12 +24,12 @@ int main() {
     static_assert(protectedPixel(0x28, 1) == 128 && protectedPixel(0x2a, 1) == 0);
     static_assert(protectedPixel(0x2a, 0) == 128 && protectedPixel(0x2a, 4) == 128);
     static_assert(protectedPixel(0x2a, 3) == 0 && protectedPixel(0x28, 3) == 0);
-    unsigned palette[256] = {};
+    u32 palette[256] = {};
     palette[0] = 0x00ffffff; // transparent white
     palette[1] = 0xff202020;
     palette[2] = 0xffff4000;
     palette[3] = 0x01ffffff;
-    unsigned data[2] = {};
+    u32 data[2] = {};
     auto *p = reinterpret_cast<unsigned char *>(data);
     p[0] = 0x10;
     p[1] = 0x22; // padding

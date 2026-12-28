@@ -15,7 +15,7 @@
 #include "system.h"
 #endif
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 extern void __real_PlayerAvatar_UpdateMovement(PlayerAvatar *avatar);
 
 /* Top-level field task: tick 1 queues the script warp as a child task, tick 2 (after the
@@ -35,6 +35,7 @@ static BOOL DiagWarpTask(TaskManager *taskman)
         CallTask_ScriptWarp(taskman, (u32)map, -1, x, z, 1);
         return FALSE;
     }
+    printf("[DIAG] warp done at map %d\n", (int)TaskManager_GetFieldSystem(taskman)->location->mapId);
     state = 0;
     return TRUE;
 }

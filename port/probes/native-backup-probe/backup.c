@@ -10,22 +10,81 @@ static SceUID mutex=-1;
 static int owner=-1;
 static CARDResult result=CARD_RESULT_NO_RESPONSE;
 static unsigned long long lastWriteUs; /* system time of the last backup write, 0 = none yet */
-BOOL PSPNative_OpenBackup(const char *path){
- if(file||owner!=-1)return FALSE;
- FILE *candidate=fopen(path,"r+b");if(!candidate)return FALSE;
- strncpy(backupPath,path,sizeof backupPath-1);
- if(fseek(candidate,0,SEEK_END)||ftell(candidate)!=BACKUP_BYTES){fclose(candidate);return FALSE;}
- mutex=sceKernelCreateSema("NativeBackup",0,1,1,NULL);if(mutex<0){fclose(candidate);return FALSE;}
- file=candidate;result=CARD_RESULT_SUCCESS;return TRUE;
+extern int PSPNativeResumedSince(unsigned *);
+static unsigned seenResume;
+
+static FILE *OpenValidatedBackup(const char *path) {
+    FILE *candidate = fopen(path, "r+b");
+    if (candidate && (fseek(candidate, 0, SEEK_END) || ftell(candidate) != BACKUP_BYTES)) {
+        fclose(candidate);
+        return NULL;
+    }
+    return candidate;
 }
-BOOL PSPNative_CloseBackup(void){
- if(owner!=-1||!file)return FALSE;
- int status=fclose(file);file=NULL;sceKernelDeleteSema(mutex);mutex=-1;
- result=status?CARD_RESULT_FAILURE:CARD_RESULT_SUCCESS;return status==0;
+
+BOOL PSPNative_OpenBackup(const char *path) {
+    if (mutex >= 0 || owner != -1 || !path || strlen(path) >= sizeof backupPath)
+        return FALSE;
+    unsigned generation = seenResume;
+    PSPNativeResumedSince(&generation);
+    FILE *candidate = OpenValidatedBackup(path);
+    if (!candidate)
+        return FALSE;
+    mutex = sceKernelCreateSema("NativeBackup", 0, 1, 1, NULL);
+    if (mutex < 0) {
+        fclose(candidate);
+        return FALSE;
+    }
+    strcpy(backupPath, path);
+    file = candidate;
+    seenResume = generation;
+    result = CARD_RESULT_SUCCESS;
+    return TRUE;
+}
+
+/* The lock protects the stream. Commit the generation only after a successful
+ * reopen so a transient Memory Stick failure can be retried on the next request. */
+static BOOL BackupReady(void) {
+    if (mutex < 0 || owner < 0)
+        return FALSE;
+    unsigned generation = seenResume;
+    if (!PSPNativeResumedSince(&generation) && file)
+        return TRUE;
+    // The semaphore owns the session even while storage is unavailable.
+    if (file) {
+        FILE *stale = file;
+        file = NULL;
+        fclose(stale);
+    }
+    FILE *fresh = OpenValidatedBackup(backupPath);
+    if (!fresh)
+        return FALSE;
+    file = fresh;
+    seenResume = generation;
+    return TRUE;
+}
+BOOL PSPNative_CloseBackup(void) {
+    if (owner != -1 || mutex < 0)
+        return FALSE;
+    int status = file ? fclose(file) : 0;
+    file = NULL;
+    sceKernelDeleteSema(mutex);
+    mutex = -1;
+    result = status ? CARD_RESULT_FAILURE : CARD_RESULT_SUCCESS;
+    return status == 0;
 }
 void CARD_LockBackup(u16 id){if(mutex<0||sceKernelWaitSema(mutex,1,NULL)<0)abort();owner=id;}
 void CARD_UnlockBackup(u16 id){if(owner!=id)abort();owner=-1;if(sceKernelSignalSema(mutex,1)<0)abort();}
-BOOL CARD_IdentifyBackup(CARDBackupType type){result=file&&type==CARD_BACKUP_TYPE_FLASH_4MBITS?CARD_RESULT_SUCCESS:CARD_RESULT_UNSUPPORTED;return result==CARD_RESULT_SUCCESS;}
+BOOL CARD_IdentifyBackup(CARDBackupType type) {
+    unsigned generation = seenResume;
+    if (type != CARD_BACKUP_TYPE_FLASH_4MBITS)
+        result = CARD_RESULT_UNSUPPORTED;
+    else if (owner >= 0 ? BackupReady() : (file && !PSPNativeResumedSince(&generation)))
+        result = CARD_RESULT_SUCCESS;
+    else
+        result = CARD_RESULT_NO_RESPONSE;
+    return result == CARD_RESULT_SUCCESS;
+}
 u32 CARD_GetBackupTotalSize(void){return BACKUP_BYTES;}
 u32 CARD_GetBackupSectorSize(void){return 65536;}
 u32 CARD_GetBackupPageSize(void){return 256;}
@@ -42,9 +101,7 @@ BOOL CARDi_RequestStreamCommand(u32 src,u32 dst,u32 length,MIDmaCallback callbac
  (void)async;(void)retry;
  u32 offset=request==CARD_REQ_READ_BACKUP?src:dst;
  result=CARD_RESULT_SUCCESS;
- /* after PSP sleep mode the old handle is dead: reopen the same file (see services/power.c) */
- {static unsigned seen;extern int PSPNativeResumedSince(unsigned*);if(file&&PSPNativeResumedSince(&seen)){FILE*n=fopen(backupPath,"r+b");if(n){fclose(file);file=n;}}}
- if(!file||owner<0)result=CARD_RESULT_NO_RESPONSE;
+ if(!BackupReady())result=CARD_RESULT_NO_RESPONSE;
  else if(offset>BACKUP_BYTES||length>BACKUP_BYTES-offset)result=CARD_RESULT_INVALID_PARAM;
  else if(request==CARD_REQ_READ_BACKUP){
   if(mode!=CARD_REQUEST_MODE_RECV||(!dst&&length))result=CARD_RESULT_INVALID_PARAM;

@@ -1,5 +1,5 @@
 TARGET = native-app
-OBJS = fulldex_sas_out.o vram_dirty.o stackprobe.o ctrdg_absent.o search_disabled.o wm_absent.o fx_mtx_native.o cadence.o sdl_threads.o power.o audio_bank.o audio_loader.o audio_out.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o mic_pm.o os_sync.o offline.o gx_dma.o frame.o owner_lock.o threads.o alarms.o overlay.o main.o config.o platform.o input.o romfs.o backup.o backing.o graphics_registers.o trainer_ai.o mi_memory.o mi_dma.o memprobe.o osk.o naming_osk.o
+OBJS = fulldex_sas_out.o vram_dirty.o stackprobe.o ctrdg_absent.o search_disabled.o wm.o fx_mtx_native.o cadence.o sdl_threads.o power.o audio_bank.o audio_loader.o audio_out.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o mic_pm.o os_sync.o offline.o gx_dma.o frame.o owner_lock.o threads.o alarms.o overlay.o main.o config.o platform.o input.o romfs.o backup.o backing.o graphics_registers.o trainer_ai.o mi_memory.o mi_dma.o memprobe.o osk.o naming_osk.o
 INCDIR = ../native-audio-probe/include overlays/include ../native-graphics/libntr/libraries/mi/src ../native-backup-probe/include ../native-fonts/include ../native-input/include ../native-startup/include ../native-probe/backing/include ../native-graphics/alias-proof/include ../native-probe/generated ../native-probe/pokeplatinum/include ../native-probe/libntrsystem/include ../native-graphics/libntr/include
 CFLAGS = -DPM_KEEP_ASSERTS -O2 -G0 -std=gnu99 -DSDL_MAIN_HANDLED -DSDK_PORT -DSDK_X86 -DSDK_BUILD_PSP -DSDK_VERSION_MAJOR=4 -DSDK_TS -DSDK_4M -DSDK_FINALROM -DNNS_FINALROM -DPOKEPLATINUM_GENERATED_ENUM -ffunction-sections -fdata-sections -include ../native-probe/pokeplatinum/include/pch/global_pch.h
 # printf is invisible on real hardware, so every build that goes on a card
@@ -80,6 +80,7 @@ endif
 # TEST ONLY: UNDERGROUND=1 (with WARP_TO) then enters the Underground like the Explorer Kit (see diag_warp.c).
 ifneq ($(UNDERGROUND),)
 CFLAGS += -DWARP_UNDERGROUND
+LDFLAGS += -Wl,--wrap=WM_SetIndCallback
 endif
 # PSP_NATIVE_GAME_PROF: coarse game-thread CPU buckets + allocator counters ([GPROF] card-log lines
 # every 600 frames). On with DEV=1, or `make GAME_PROF=1` (adds the define, gameprof.o and the wraps).
@@ -93,7 +94,17 @@ PSPSDK = $(shell psp-config --pspsdk-path)
 # Own game ID in PARAM.SFO (PSPSDK defaults to UCJS10041, shared with lots of homebrew; custom firmware
 # applies per-game settings by this ID).
 SFOFLAGS += -s DISC_ID=NATP00001
+# The headless keyboard automatically cancels. Never reuse it in a release.
+ifneq ($(filter -DPSP_NATIVE_SCRIPTED_INPUT%,$(CFLAGS)),)
+OBJS := $(patsubst osk.o,osk_scripted.o,$(OBJS))
+endif
 include $(PSPSDK)/lib/build.mak
+# Track only the objects compiled here. The SDK also links prebuilt objects.
+CFLAGS += -MMD -MP
+EXTRA_CLEAN += $(OBJS:.o=.d)
+-include $(OBJS:.o=.d)
+osk_scripted.o: osk.c
+	$(CC) $(CFLAGS) -c $< -o $@
 romfs.o: services/romfs.c
 	$(CC) $(CFLAGS) -c $< -o $@
 backup.o: ../native-backup-probe/backup.c
@@ -167,9 +178,6 @@ sdl_threads.o: ../native-sdl-thread/sdl_threads.o
 cadence.o: ../native-cadence/cadence.o
 	/bin/cp -f $< $@
 
-.PHONY: FORCE_NATIVE_CONFIG
-FORCE_NATIVE_CONFIG:
-frame.o: FORCE_NATIVE_CONFIG
 $(TARGET).elf: | Makefile overlays/libplatinum-overlays.a overlays/libinternal-overlays.a $(RENDER_LIB)
 
 # Static firmware-format audit catches the retail 80020148 section-bound failure.
@@ -182,9 +190,9 @@ ctrdg_absent.o: services/ctrdg_absent.c
 	$(CC) $(CFLAGS) -c $< -o $@
 search_disabled.o: services/search_disabled.c
 	$(CC) $(CFLAGS) -c $< -o $@
-ss_wm.o: services/wm_absent.c services/adhoc.h ../shared/config.h
+ss_wm.o: services/wm.c services/wm_queue.h services/adhoc.h services/pdp_transport.h ../shared/config.h
 	$(CC) $(CFLAGS) -DPSPOKE_SOULSILVER -c $< -o $@
-wm_absent.o: services/wm_absent.c services/adhoc.h ../shared/config.h
+wm.o: services/wm.c services/wm_queue.h services/adhoc.h services/pdp_transport.h ../shared/config.h
 	$(CC) $(CFLAGS) -c $< -o $@
 # C versions of the SDK-port fx matrix stubs (shared with SoulSilver; scripts/platinum.sh weakens the archive copies).
 fx_mtx_native.o: ../soulsilver-native-core/nitromain-perf/fx_mtx_native.c
@@ -196,3 +204,7 @@ endif
 ifneq ($(WARP_TO),)
 LDFLAGS += -Wl,--wrap=FieldTask_Run
 endif
+
+APP_EXTRA_OBJECTS := $(patsubst services/%.c,%.o,$(wildcard services/*.c)) \
+	backup.o mi_memory.o overlay.o fulldex_sas_out.o ss_wm.o fx_mtx_native.o osk_scripted.o
+include $(dir $(firstword $(MAKEFILE_LIST)))../shared/app-flags.mk

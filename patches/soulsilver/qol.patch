@@ -375,13 +375,14 @@
          MonApplyFriendshipMod(mon, FRIENDSHIP_EVENT_LEARN_TMHM, PartyMenu_GetCurrentMapSec(partyMenu));
 --- a/src/move.c
 +++ b/src/move.c
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "move.h"
 +#include "pspoke_qol.h"
++#include "../../shared/memlog.h"
  
  #include "global.h"
  
-@@ -6,8 +7,26 @@
+@@ -6,8 +8,26 @@
  
  #include "filesystem.h"
  
@@ -408,7 +409,7 @@
  }
  
  u32 GetMoveAttr(u16 moveId, MoveAttr attrno) {
-@@ -58,4 +77,20 @@
+@@ -58,4 +78,19 @@
  
  void LoadMoveEntry(u16 moveId, MoveTbl *moveTbl) {
      ReadWholeNarcMemberByIdPair(moveTbl, NARC_poketool_waza_waza_tbl, moveId);
@@ -417,7 +418,6 @@
 +    {
 +        static int logged;
 +        if (!logged) {
-+            extern void PSPNativeMemLog(const char *fmt, ...);
 +            MoveTbl cut, smash, pool;
 +            logged = 1;
 +            ReadWholeNarcMemberByIdPair(&cut, NARC_poketool_waza_waza_tbl, MOVE_CUT);

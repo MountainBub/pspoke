@@ -1,3 +1,4 @@
+#include "../../shared/memlog.h"
 #include <psploadexec.h>
 #include <string.h>
 #include <nitro.h>
@@ -40,7 +41,7 @@ OSProcMode OS_GetProcMode(void){return PSPNativeAlarmInCallback()?OS_PROCMODE_IR
 static OSIrqFunction callbacks[32];static OSIrqMask mask;
 void OS_SetIrqFunction(OSIrqMask bits,OSIrqFunction fn){for(int i=0;i<32;i++)if(bits&(1u<<i))callbacks[i]=fn;}
 OSIrqMask OS_EnableIrqMask(OSIrqMask bits){OSIrqMask old=mask;mask|=bits;return old;}
-void SIM_handleAssertionFailureMsg(const char*file,unsigned line,const char*fmt,...){extern void PSPNativeMemLog(const char*,...);char m[200];va_list a;va_start(a,fmt);vsnprintf(m,sizeof m,fmt,a);va_end(a);PSPNativeMemLog("[FATAL] SDK assertion %s:%u %s",file,line,m);fflush(stdout);abort();}
+void SIM_handleAssertionFailureMsg(const char*file,unsigned line,const char*fmt,...){char m[200];va_list a;va_start(a,fmt);vsnprintf(m,sizeof m,fmt,a);va_end(a);PSPNativeMemLog("[FATAL] SDK assertion %s:%u %s",file,line,m);fflush(stdout);abort();}
 void ErrorHandling_AssertFail(void){printf("[STARTUP] game assertion\n");abort();}
 void OS_Terminate(void){printf("[STARTUP] OS terminate\n");abort();}
 
@@ -73,7 +74,7 @@ void OS_IrqHandler(void){puts("[NATIVE] unsupported direct DS network IRQ handle
 /* PSP port: the DS soft-resets to the title screen (after the Hall of Fame credits, soft-reset combo, errors).
  * Relaunch our own EBOOT; the save has already been written synchronously by then. */
 extern char gPSPNativeSelfPath[256];
-void OS_ResetSystem(u32 parameter){extern void PSPNativeMemLog(const char*,...);PSPNativeMemLog("[NATIVE] reset requested %lu; relaunching %s",(unsigned long)parameter,gPSPNativeSelfPath);printf("[NATIVE] reset requested %lu; relaunching %s\n",(unsigned long)parameter,gPSPNativeSelfPath);
+void OS_ResetSystem(u32 parameter){PSPNativeMemLog("[NATIVE] reset requested %lu; relaunching %s",(unsigned long)parameter,gPSPNativeSelfPath);printf("[NATIVE] reset requested %lu; relaunching %s\n",(unsigned long)parameter,gPSPNativeSelfPath);
  if(gPSPNativeSelfPath[0]){struct SceKernelLoadExecParam prm;prm.size=sizeof(prm);prm.args=strlen(gPSPNativeSelfPath)+1;prm.argp=gPSPNativeSelfPath;prm.key=NULL;int r=sceKernelLoadExec(gPSPNativeSelfPath,&prm);printf("[NATIVE] sceKernelLoadExec returned %d\n",r);PSPNativeMemLog("[NATIVE] sceKernelLoadExec returned %d",r);}
  printf("[NATIVE] native restart failed\n");abort();}
 void OS_SetDPermissionsForProtectionRegion(u32 mask,u32 flags){printf("[NATIVE] unsupported DS cartridge protection %lx/%lx\n",(unsigned long)mask,(unsigned long)flags);abort();}

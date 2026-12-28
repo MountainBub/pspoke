@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdarg.h>
-extern void PSPNativeMemLog(const char *, ...);
+#include "../shared/memlog.h"
 extern void PSPNativeFatal(const char *);
 
 #define arena s_HW_MAIN_MEM

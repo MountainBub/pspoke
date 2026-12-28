@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
-extern void PSPNativeMemLog(const char *,...);__attribute__((noreturn)) static void Missing(const char *name){PSPNativeMemLog("[SS-MISSING] %s",name);fflush(stdout);abort();}
+#include "../../shared/memlog.h"
+__attribute__((noreturn)) static void Missing(const char *name){PSPNativeMemLog("[SS-MISSING] %s",name);fflush(stdout);abort();}
 __attribute__((noreturn)) void MovementScriptMachineSub_Done(void){Missing("MovementScriptMachineSub_Done");}
 __attribute__((noreturn)) void NintendoWfc_Exit(void){Missing("NintendoWfc_Exit");}
 __attribute__((noreturn)) void NintendoWfc_Init(void){Missing("NintendoWfc_Init");}

@@ -17,7 +17,7 @@ static int MIi_NativeRangeOk(const void *p, u32 size, const char *what, const ch
     u64 e = (u64)a + size;
     int ok = (a >= 0x08000000u && e <= 0x0C000000u) || (a >= 0x04000000u && e <= 0x04200000u) || (a >= 0x00010000u && e <= 0x00014000u);
     if (!ok) {
-        printf("[MI-DMA] %s: %s=%08x size=%u ra=%08x invalid (unmapped PSP address)\n", fn, what, (u32)p, size, (u32)ra);
+        printf("[MI-DMA] %s: %s=%08lx size=%lu ra=%08lx invalid (unmapped PSP address)\n", fn, what, (u32)p, size, (u32)ra);
         abort(); /* Never report a successful transfer after discarding it. */
     }
     return ok;

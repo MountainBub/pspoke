@@ -62,5 +62,5 @@ int main(void){
  printf("[SAVE] initialized failures=%u bytes=%u loadStatus=%lu\n",failures,(unsigned)sizeof(*save),(unsigned long)SaveData_LoadCheckStatus(save));
  printf("[SOUND] enter SoundSystem_Init\n");SoundSystem_Init(SaveData_GetChatotCry(save),SaveData_GetOptions(save));printf("[SOUND] init returned\n");extern void PSPNativeSoundPump(void);extern void PSPNativeSoundReport(void);if(!Sound_PlayEffect(SEQ_SE_DP_SELECT5_sseq))failures++;for(unsigned i=0;i<200;i++){SoundSystem_Tick();PSPNativeSoundPump();}PSPNativeSoundReport();extern BOOL PSPNativeSoundProofValid(void);if(!PSPNativeSoundProofValid())failures++;printf("[SOUND] 200 ticks returned\n");
  PSPNative_CloseBackup();
- printf("[STARTUP] validation failures=%u VBlankTasks=%u frame=%u FS=%d\n",failures,ran,gSystem.frameCounter,FS_IsAvailable());sceKernelExitGame();return failures;
+ printf("[STARTUP] validation failures=%u VBlankTasks=%u frame=%lu FS=%d\n",failures,ran,gSystem.frameCounter,FS_IsAvailable());sceKernelExitGame();return failures;
 }

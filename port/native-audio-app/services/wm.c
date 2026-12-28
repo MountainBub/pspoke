@@ -15,13 +15,6 @@ typedef union {
     WMMeasureChannelCallback measure;
     WMPortSendCallback send;
 } WMResult;
-typedef struct {
-    WMCallbackFunc fn;
-    unsigned long long due;
-    WMResult r;
-} Pending;
-static Pending queue[32];
-static int queued;
 static WMStatus status;
 static BOOL initialized, parent;
 static WMCallbackFunc parentCallback;
@@ -30,51 +23,12 @@ static u16 beaconMs = 200, tgid;
 static unsigned long long now(void) {
     return sceKernelGetSystemTimeWide();
 }
-/* Queue a result for fn, delivered no sooner than ms (and at least one frame) from now. NULL fn: nothing to
- * deliver. */
-static WMResult *post(WMCallbackFunc fn, u16 apiid, unsigned ms) {
-    static WMResult unused;
-    if (!fn) {
-        memset(&unused, 0, sizeof unused);
-        return &unused;
-    }
-    if (queued == (int)(sizeof queue / sizeof queue[0])) {
-        puts("[WIRELESS] WM stand-in queue full");
-        return &unused;
-    }
-    Pending *p = &queue[queued++];
-    memset(p, 0, sizeof *p);
-    p->fn = fn;
-    p->due = now() + (unsigned long long)(ms ? ms : 1) * 1000;
-    p->r.base.apiid = apiid;
-    p->r.base.errcode = WM_ERRCODE_SUCCESS;
-    return &p->r;
-}
-static WMErrCode done(WMCallbackFunc fn, u16 apiid) {
-    post(fn, apiid, 0);
-    return WM_ERRCODE_OPERATING;
-}
-static void drop(u16 apiid) {
-    int j = 0;
-    for (int i = 0; i < queued; i++)
-        if (queue[i].r.base.apiid != apiid)
-            queue[j++] = queue[i];
-    queued = j;
-}
+#include "wm_queue.h"
 #include "adhoc.h"
 void PSPNativeWMPump(void) {
     unsigned long long t = now();
     pumpRadio(t);
-    for (int i = 0; i < queued;) {
-        if (queue[i].due > t) {
-            i++;
-            continue;
-        }
-        Pending p = queue[i];
-        memmove(&queue[i], &queue[i + 1], (size_t)(queued - i - 1) * sizeof queue[0]);
-        queued--;
-        p.fn(&p.r); /* may post more; those are due a frame later at the earliest */
-    }
+    dispatchCallbacks(t);
     if (parent && parentCallback && t >= nextBeacon) {
         WMStartParentCallback b;
         memset(&b, 0, sizeof b);
@@ -102,6 +56,8 @@ WMErrCode WM_Init(void *buf, u16 dma) {
     return WM_ERRCODE_SUCCESS;
 }
 WMErrCode WM_Initialize(void *buf, WMCallbackFunc fn, u16 dma) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     startRadio();
     (void)buf;
     (void)dma;
@@ -133,10 +89,14 @@ WMErrCode WM_PowerOff(WMCallbackFunc fn) {
     return done(fn, WM_APIID_POWER_OFF);
 }
 WMErrCode WM_Reset(WMCallbackFunc fn) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     stop();
     return done(fn, WM_APIID_RESET);
 }
 WMErrCode WM_End(WMCallbackFunc fn) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     stop();
     shutdownRadio();
     clearRadioLoss();
@@ -149,40 +109,46 @@ WMErrCode WM_SetIndCallback(WMCallbackFunc fn) {
 }
 WMErrCode WM_SetPortCallback(u16 port, WMCallbackFunc fn, void *arg) {
     if (port == WM_GAME_PORT) {
-        receiveFn = fn;
-        receiveArg = arg;
+        radio.receiveFn = fn;
+        radio.receiveArg = arg;
     }
     return WM_ERRCODE_SUCCESS;
 }
-WMErrCode WM_SetLifeTime(WMCallbackFunc fn, u16 table, u16 cam, u16 frame, u16 mp) {
+WMErrCode WM_SetLifeTime(WMCallbackFunc fn, u16 table, u16 cam, u16 frame, u16 period) {
     (void)table;
     (void)cam;
     (void)frame;
-    (void)mp;
+    (void)period;
     return done(fn, WM_APIID_SET_LIFETIME);
 }
 WMErrCode WM_SetParentParameter(WMCallbackFunc fn, const WMParentParam *p) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     if (!p)
         return WM_ERRCODE_FAILED;
     if (p->beaconPeriod)
         beaconMs = p->beaconPeriod;
-    channel = p->channel;
-    capacity = p->maxEntry < PLAYERS ? p->maxEntry : PLAYERS - 1;
-    info.parentMaxSize = p->parentMaxSize;
-    info.childMaxSize = p->childMaxSize;
+    radio.channel = p->channel;
+    radio.capacity = p->maxEntry < PLAYERS ? p->maxEntry : PLAYERS - 1;
+    radio.info.parentMaxSize = p->parentMaxSize;
+    radio.info.childMaxSize = p->childMaxSize;
     setInfo(p->userGameInfo, p->userGameInfoLength, p->ggid, p->tgid, p->entryFlag ? WM_ATTR_FLAG_ENTRY : 0);
     return done(fn, WM_APIID_SET_P_PARAM);
 }
-WMErrCode WM_SetGameInfo(WMCallbackFunc fn, const u16 *info, u16 size, u32 ggid, u16 id, u8 attr) {
-    setInfo(info, size, ggid, id, attr);
+WMErrCode WM_SetGameInfo(WMCallbackFunc fn, const u16 *data, u16 size, u32 ggid, u16 id, u8 attr) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
+    setInfo(data, size, ggid, id, attr);
     return done(fn, WM_APIID_SET_GAMEINFO);
 }
 WMErrCode WM_SetEntry(WMCallbackFunc fn, BOOL enabled) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     if (enabled)
-        info.attribute |= WM_ATTR_FLAG_ENTRY;
+        radio.info.attribute |= WM_ATTR_FLAG_ENTRY;
     else
-        info.attribute &= ~WM_ATTR_FLAG_ENTRY;
-    beacon = 0;
+        radio.info.attribute &= ~WM_ATTR_FLAG_ENTRY;
+    radio.beacon = 0;
     return done(fn, WM_APIID_SET_ENTRY);
 }
 WMErrCode WM_SetBeaconIndication(WMCallbackFunc fn, u16 flag) {
@@ -190,21 +156,27 @@ WMErrCode WM_SetBeaconIndication(WMCallbackFunc fn, u16 flag) {
     return done(fn, WM_APIID_SET_BEACON_IND);
 }
 WMErrCode WM_StartParent(WMCallbackFunc fn) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     WMResult *r = post(fn, WM_APIID_START_PARENT, 0);
     r->parent.state = WM_STATECODE_PARENT_START;
-    session = nonce();
-    beacon = 0;
+    radio.session = nonce();
+    radio.beacon = 0;
     parent = TRUE;
     parentCallback = fn;
     nextBeacon = now() + (unsigned long long)beaconMs * 1000;
     return WM_ERRCODE_OPERATING;
 }
 WMErrCode WM_EndParent(WMCallbackFunc fn) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     stop();
     return done(fn, WM_APIID_END_PARENT);
 }
 WMErrCode WM_StartMP(WMCallbackFunc fn, u16 *recv, u16 recvSize, u16 *send, u16 sendSize, u16 freq) {
-    mp = 1;
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
+    radio.mp = 1;
     (void)recvSize;
     (void)send;
     (void)sendSize;
@@ -224,12 +196,16 @@ WMErrCode WM_StartMPEx(WMCallbackFunc fn, u16 *recv, u16 recvSize, u16 *send, u1
     return WM_StartMP(fn, recv, recvSize, send, sendSize, freq);
 }
 WMErrCode WM_EndMP(WMCallbackFunc fn) {
-    mp = 0;
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
+    radio.mp = 0;
     return done(fn, WM_APIID_END_MP);
 }
 /* The transport owns a copy until acknowledged. Backpressure leaves the game buffer untouched. */
 WMErrCode WM_SetMPDataToPortEx(WMCallbackFunc fn, void *arg, const u16 *data, u16 size, u16 dest, u16 port,
                                u16 prio) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     if (!sendRadio(data, size, dest, port))
         return WM_ERRCODE_SEND_QUEUE_FULL;
     (void)prio;
@@ -249,6 +225,8 @@ WMMpRecvData *WM_ReadMPData(const WMMpRecvHeader *header, u16 aid) {
     return NULL;
 }
 WMErrCode WM_StartScan(WMCallbackFunc fn, const WMScanParam *param) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     WMResult *r = post(fn, WM_APIID_START_SCAN, param && param->maxChannelTime ? param->maxChannelTime : 20);
     r->scan.state = WM_STATECODE_PARENT_NOT_FOUND;
     r->scan.channel = param ? param->channel : 1;
@@ -256,31 +234,39 @@ WMErrCode WM_StartScan(WMCallbackFunc fn, const WMScanParam *param) {
     return WM_ERRCODE_OPERATING;
 }
 WMErrCode WM_EndScan(WMCallbackFunc fn) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     drop(WM_APIID_START_SCAN);
     return done(fn, WM_APIID_END_SCAN);
 }
 
 WMErrCode WM_StartConnectEx(WMCallbackFunc fn, const WMBssDesc *bss, const u8 *ssid, BOOL powerSave,
                             u16 auth) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     (void)powerSave;
     (void)auth;
     connectRadio(fn, bss, ssid);
     return WM_ERRCODE_OPERATING;
 }
 WMErrCode WM_Disconnect(WMCallbackFunc fn, u16 aid) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     if (!parent)
         aid = 0;
-    if (aid < PLAYERS && links[aid].token) {
+    if (aid < PLAYERS && radio.links[aid].token) {
         control(aid, LEAVE);
         removeLink(aid, 0);
     }
     return done(fn, WM_APIID_DISCONNECT);
 }
-WMErrCode WM_MeasureChannel(WMCallbackFunc fn, u16 cca, u16 ed, u16 channel, u16 ms) {
+WMErrCode WM_MeasureChannel(WMCallbackFunc fn, u16 cca, u16 ed, u16 measuredChannel, u16 ms) {
+    if (!canPost(fn))
+        return WM_ERRCODE_SEND_QUEUE_FULL;
     (void)cca;
     (void)ed;
     WMResult *r = post(fn, WM_APIID_MEASURE_CHANNEL, ms);
-    r->measure.channel = channel;
+    r->measure.channel = measuredChannel;
     r->measure.ccaBusyRatio = 0;
     return WM_ERRCODE_OPERATING;
 }
@@ -289,7 +275,7 @@ u16 WM_GetAllowedChannel(void) {
     return initialized ? 0x1041 : 0x8000;
 }
 WMLinkLevel WM_GetLinkLevel(void) {
-    return socketId >= 0 ? WM_LINK_LEVEL_3 : WM_LINK_LEVEL_0;
+    return transport.socketId >= 0 ? WM_LINK_LEVEL_3 : WM_LINK_LEVEL_0;
 }
 u16 WM_GetDispersionScanPeriod(void) {
     return 40;
@@ -325,5 +311,5 @@ WMErrCode WM_SetWEPKeyEx(WMCallbackFunc fn, u16 mode, u16 id, const u8 *key) {
 
 /* Keep the host available through a complete Underground scan and join. */
 int PSPNativeUndergroundHostFrames(void) {
-    return stage == 6 ? 125 : 20;
+    return transport.stage == PDP_CONNECTED ? 125 : 20;
 }

@@ -12,7 +12,7 @@
 #include "pokemon.h"
 #include "constants/pokemon.h"
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 extern void __real_PlayerAvatar_UpdateMovement(PlayerAvatar *avatar);
 
 static void DiagBoostParty(FieldSystem *fieldSystem)

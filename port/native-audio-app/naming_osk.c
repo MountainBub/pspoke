@@ -52,7 +52,7 @@ extern int PSPNativeOskFinished(void);
 extern int PSPNativeOskAccepted(void);
 extern const unsigned short *PSPNativeOskText(void);
 extern void PSPNativeOskRelease(void);
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../shared/memlog.h"
 
 /* Widest raw buffer the game gives us is NamingScreenArgs::nameInputRaw[20]. */
 #define OSK_NAME_CAP 19

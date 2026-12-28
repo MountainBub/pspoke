@@ -1,3 +1,4 @@
+#include "../../../port/shared/memlog.h"
 #include <pspnet_adhocctl.h>
 #include <pspwlan.h>
 #include <nitro.h>

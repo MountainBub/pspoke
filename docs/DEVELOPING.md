@@ -8,6 +8,7 @@
 | `scripts/` | Build steps (`fetch.sh`, `stage.sh`, `platinum.sh`, ...), `prereqs.sh` (checks git/python3/make/patch/rsync/curl/tar and offers to install what is missing; `PSPPOKE_ASSUME_YES=1` skips the prompt), `install.sh`, `check_native_pbp.py` (PSP loader limits). |
 | `port/` | PSP runtime and build tools. Staging places components from `port/probes/` alongside the other components in `test_out/`. |
 | `patches/` | Patches applied to the downloaded decompilations and to generated per-overlay source copies. |
+| [docs/RENDERER.md](RENDERER.md) | Shared renderer flags, field geometry, VRAM write tracking and display capture for each port. |
 | `docs/QOL.md` | Every quality-of-life change, per Pokémon/item, and its build flag. |
 | `docs/INSTALL.md` | Prerequisites and per-platform install notes (macOS, Linux, Windows/WSL). |
 | `tests/` | Regression suite (`run.sh`), synthetic save fixtures, `tests/README.md`. |
@@ -44,12 +45,15 @@ SoulSilver components in `port/` (it reuses the SDK, services and renderer core 
 - `soulsilver-native-codegen/`, `soulsilver-native-play/maploader/`: translate not-yet-decompiled ARM assembly from the
   decompilation into C (`library.py`, `port.py`; seeds and ABI notes in the JSON files).
 - Smaller native ports: `soulsilver-native-{player-movement,menu-sprites,window,sound-helpers,islands,particles,billboards}`,
-  `soulsilver-native-assets/fade-port` (screen wipes) and `render-fastcompare` (SoulSilver renderer variant).
+  `soulsilver-native-assets/fade-port` (screen wipes) and `renderer` (SoulSilver renderer variant).
 - `native-sound-audio/`: SoulSilver's sound backend (same sceSasCore output, `sas_out.c`).
 
 Folder names are historical (each started as an isolated proof); build scripts rely on this relative layout.
 
 ## Dev vs normal builds
+
+See the [build configuration contract](BUILD_FLAGS.md) for defaults, supported combinations,
+test-only inputs and conflicting linker hooks.
 
 `./build.sh <game> --rom ... --dev` passes `DEV=1` to the renderer and app Makefiles:
 
@@ -57,7 +61,7 @@ Folder names are historical (each started as an isolated proof); build scripts r
   `[FPS]`/`[PERF]`/`[GEASYNC]` lines in `native-memlog.txt` every 600 frames.
 - `PSP_NATIVE_GAME_PROF`: `[GPROF]` game-thread buckets and allocator counters (adds link-time wraps). Platinum
   only: the SoulSilver Makefile has no `GAME_PROF`.
-- `PSP_NATIVE_G3_HWPROF` (Platinum renderer): sampled `[G3HW]` 3D profile.
+- `PSP_NATIVE_G3_HWPROF` (both renderers): sampled `[G3HW]` 3D profile.
 
 Normal builds define none of these; error and startup lines are still logged. Use `#ifdef PSP_NATIVE_DEV` for any new
 debug output. printf is invisible on real hardware, so log through `PSPNativeMemLog`.
@@ -118,7 +122,7 @@ can be shared with a working game and which parts depend on the ROM revision.
 
 `--dev` builds `dist/platinum-dev/` or `dist/soulsilver-dev/` with an on-screen fps counter and performance lines
 written to `native-memlog.txt` next to the EBOOT: frame timing and GPU sync stats for both games, plus a
-game-thread profile and a 3D renderer profile on Platinum. Normal builds have no on-screen counter.
+3D renderer profile for both games and a game-thread profile on Platinum. Normal builds have no on-screen counter.
 
 FullDex logs naming-screen checkpoints to `keyboard-trace.txt` and detected fatal errors, aborts and keyboard memory check failures to `native-crash.txt`. Both files append across launches. Copy them along with `native-memlog.txt` after a crash. A freeze or loss of power may leave only the last checkpoint.
 

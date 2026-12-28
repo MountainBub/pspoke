@@ -1,7 +1,9 @@
 """Exercise the FullDex SDK loop guard without a PSP or ROM."""
 from pathlib import Path
 import runpy
+import os
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -35,6 +37,6 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "loop"
-    subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-x", "c", "-", "-o", binary],
+    subprocess.run([os.environ.get("CC", "cc"), *sys.argv[1:], "-std=c99", "-Wall", "-Werror", "-x", "c", "-", "-o", binary],
                    input=program, text=True, check=True)
     subprocess.run([binary], check=True)

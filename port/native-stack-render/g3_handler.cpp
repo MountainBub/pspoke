@@ -21,6 +21,7 @@
 #include <simulator/g3_draw.h>
 #include <simulator/sim.h>
 #include "g3_vtx.h"
+#include "texture_reduction.h"
 
 #ifdef SDK_TRACY_ENABLE
 #include "tracy/TracyC.h"
@@ -2308,7 +2309,9 @@ static void NativeSubmitExact(G3SIM_FxVtx_t *fxVerts, int numVerts, const u8 *or
         static const u8 triEmit[3] = {0, 1, 2}, quadEmit[6] = {0, 1, 2, 2, 3, 0};
         const u8 *emit = numVerts == 4 ? quadEmit : triEmit;
         int n = numVerts == 4 ? 6 : 3;
-        float ss = (float)s_texImageParam.textureSSize, ts = (float)s_texImageParam.textureTSize;
+        // Through-mode UVs are texels. Raw transforms below keep normalized UVs.
+        unsigned shift = TextureReduction::shift(s_texImageParam.textureSSize, s_texImageParam.textureTSize);
+        float ss = float(s_texImageParam.textureSSize >> shift), ts = float(s_texImageParam.textureTSize >> shift);
         for (int k = 0; k < n; k++) {
             int i = order[emit[k]];
             const G3SIM_SlotDerived &d = s_der[i];

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include "field_system.h"
 
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 extern u8 __real_GetMetatileBehavior(FieldSystem *fieldSystem, int x, int z);
 extern BOOL sub_020548C0(FieldSystem *fieldSystem, int x, int z);
 

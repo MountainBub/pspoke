@@ -25,7 +25,7 @@ extern void PSPNativeG3CacheStats(unsigned *, unsigned *, unsigned *, unsigned *
 extern void PSPNativeRenderGeProfile(unsigned *, unsigned *, unsigned *);
 extern void PSPNativeG3ListCacheStats(unsigned *, unsigned *, unsigned *, unsigned *, unsigned *, unsigned *,
                                       unsigned *);
-extern void PSPNativeMemLog(const char *, ...);
+#include "../../shared/memlog.h"
 /* [PERF] card-log line every 600 frames (ported from Platinum native-audio-app, 2026-09-13).
    Only counters the renderer already maintains; per-frame cost is a few adds. */
 static struct {
@@ -211,6 +211,8 @@ void PSPNativeFrameComplete(void) {
         unsigned long long us = sceKernelGetSystemTimeWide() - start;
         PSPNativeMemLog("[FPS] updates=%u average_fps=%.2f", frames, us ? frames * 1000000.0 / us : 0.0);
         PerfLine();
+        extern void PSPNativeTexDirtyLine(unsigned);
+        PSPNativeTexDirtyLine(600);
     }
 #endif
     {

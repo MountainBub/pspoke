@@ -29,7 +29,7 @@ extern void PSPNativeVertexTrace(unsigned);
 #endif
 extern void PSPNativeMemReport(const char *);
 extern void PSPNativeMemPoll(void);
-extern void PSPNativeMemLog(const char *, ...);
+#include "../shared/memlog.h"
 /* [PERF] accumulators: one card-log line per 600 frames (20 s at 30 fps). Everything here
    is a counter that the renderer already maintains; the only per-frame cost is a few adds. */
 #ifdef PSP_NATIVE_DEV
@@ -249,7 +249,7 @@ void PSPNativeFrameInit(void) {
     PSPNativeMemReport("frame init");
 }
 void PSPNativeFrameComplete(void) {
-    PSPNativeWMPump(); /* wireless callbacks (services/wm_absent.c), between frames like the DS FIFO interrupt
+    PSPNativeWMPump(); /* wireless callbacks (services/wm.c), between frames like the DS FIFO interrupt
                         */
     unsigned long long now = sceKernelGetSystemTimeWide();
     if (last)

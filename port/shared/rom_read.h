@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <pspkernel.h>
-extern void PSPNativeMemLog(const char *, ...);
+#include "memlog.h"
 
 // Retry only failed cache fills. A partial block must never become a cache hit.
 static int FillRomBlock(FILE **stream, FILE *(*openStream)(void), unsigned char *dst, unsigned base,

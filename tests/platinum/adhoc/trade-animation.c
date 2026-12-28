@@ -14,7 +14,7 @@ extern void CommInfo_SendPlayerInfo(void);extern int CommInfo_CountReceived(void
 #include "unk_020363E8.h"
 #include "wireless_manager.h"
 extern BOOL sub_02032DC4(int),CommInfo_ServerSendArray(void),CommInfo_IsDataFinishedReading(void);
-extern void PSPNativeMemLog(const char*,...);
+#include "../../../port/shared/memlog.h"
 extern BOOL __real_FieldTask_Run(FieldSystem*);
 extern void __real_Trainer_Encounter(FieldBattleDTO*,const SaveData*,enum HeapID);
 void __wrap_Trainer_Encounter(FieldBattleDTO*d,const SaveData*s,enum HeapID h){__real_Trainer_Encounter(d,s,h);}

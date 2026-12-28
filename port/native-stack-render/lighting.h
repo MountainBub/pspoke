@@ -18,7 +18,7 @@ constexpr unsigned protectedPixel(unsigned control, unsigned layer) {
 
 // Read only the original rectangle of the GE texture. Rows can include
 // padding or a mirrored copy. Palette indices are already expanded to T4/T8.
-inline bool luminous(const unsigned *pixels, const unsigned *palette, bool t4, unsigned w, unsigned h,
+inline bool luminous(const u32 *pixels, const u32 *palette, bool t4, unsigned w, unsigned h,
                      unsigned stride) {
     unsigned bright = 0, weight = 0;
     const auto *indices = reinterpret_cast<const unsigned char *>(pixels);

@@ -536,6 +536,11 @@ def emit(name, body, relocs=None):
     if io:
         # this function computes DS register addresses arithmetically
         text = re.sub(r'\b(ld|st)(8|16|32)\(', r'ssio_\1\2(', text)
+    # Most translated stores target the stack or heap. Only instrument
+    # functions forming LCDC pointers. Indirect pointers from other callers
+    # still require the renderer's first-use validation after a GE fence.
+    if 's_HW_LCDC_VRAM' in externs:
+        text = re.sub(r'\b(ssio_)?st(8|16|32)\((?!sp\b)', r'vram_\1st\2(', text)
     return text, ops
 
 
@@ -566,8 +571,7 @@ static uint32_t shift_arith(Flags*f,uint32_t x,unsigned n){if(n==0||n>32)n=32;f-
 static uint32_t shift_arith_reg(Flags*f,uint32_t x,uint32_t s){unsigned n=s&255;if(n){if(n>=32){f->c=x>>31;x=(uint32_t)((int32_t)x>>31);}else{f->c=(x>>(n-1))&1;x=(uint32_t)((int32_t)x>>n);}}nz(f,x);return x;}
 /* Thumb-1 ROR Rd,Rs: only the low byte of Rs counts; a zero rotate leaves the flags' carry alone. */
 static uint32_t rotate_right(Flags*f,uint32_t x,uint32_t s){unsigned n=s&255;if(n){unsigned m=n&31;if(m)x=(x>>m)|(x<<(32-m));f->c=x>>31;}nz(f,x);return x;}
-#define MEM(N,T) static uint32_t ld##N(uint32_t p){T v;memcpy(&v,(void*)(uintptr_t)p,sizeof(v));return v;} static void st##N(uint32_t p,uint32_t v){T w=v;memcpy((void*)(uintptr_t)p,&w,sizeof(w));}
-MEM(8,uint8_t) MEM(16,uint16_t) MEM(32,uint32_t)
+''' + (HERE.parents[1] / 'shared/translated_memory.h').read_text() + '''
 /* DS I/O register window: hand assembly loads the literal 0x04xxxxxx address
  * and indexes off it, so those accesses are dispatched to the SDK register
  * variables (ds_ioreg.c, generated from the ARM9 SDK headers). */
@@ -578,6 +582,9 @@ static uint32_t ssio_ld8(uint32_t p){return SS_IO(p)?ss_io_read8(p):ld8(p);}
 static uint32_t ssio_ld16(uint32_t p){return SS_IO(p)?ss_io_read16(p):ld16(p);}
 static uint32_t ssio_ld32(uint32_t p){return SS_IO(p)?ss_io_read32(p):ld32(p);}
 static void ssio_st8(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write8(p,v);else st8(p,v);}
+static void vram_ssio_st8(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write8(p,v);else vram_st8(p,v);}
 static void ssio_st16(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write16(p,v);else st16(p,v);}
+static void vram_ssio_st16(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write16(p,v);else vram_st16(p,v);}
 static void ssio_st32(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write32(p,v);else st32(p,v);}
+static void vram_ssio_st32(uint32_t p,uint32_t v){if(SS_IO(p))ss_io_write32(p,v);else vram_st32(p,v);}
 '''

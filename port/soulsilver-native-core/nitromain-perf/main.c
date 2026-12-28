@@ -1,6 +1,7 @@
 #ifndef PSP_NATIVE_PLAY
 #define PSP_NATIVE_PLAY 0
 #endif
+#include "../../shared/memlog.h"
 #include <pspkernel.h>
 #include <psppower.h>
 #include <stdio.h>
@@ -27,7 +28,6 @@ extern void WIN_Init_sTexPlttStartAddrTable(void);
 void GF_AssertFail(void) {
     extern void NitroMain(void);
     extern char __executable_start[], _etext[];
-    extern void PSPNativeMemLog(const char *, ...);
     PSPNativeMemLog("[FATAL] game assertion ra=%p NitroMain=%p", __builtin_return_address(0), NitroMain);
     unsigned *sp = (unsigned *)__builtin_frame_address(0), lo = (unsigned)(uintptr_t)__executable_start,
              hi = (unsigned)(uintptr_t)_etext, shown = 0;
@@ -145,12 +145,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (!PSPokeOpenSave("SoulSilver.native.sav")) {
-        extern void PSPNativeMemLog(const char *, ...);
         PSPNativeMemLog("[FATAL] SoulSilver.native.sav could not be opened or created");
         abort();
     }
     {
-        extern void PSPNativeMemLog(const char *, ...);
         PSPNativeMemLog("[SS-BOOT] native SoulSilver start (play=%d)", (int)PSP_NATIVE_PLAY);
     }
 #if !PSP_NATIVE_PLAY

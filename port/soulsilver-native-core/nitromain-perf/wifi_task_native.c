@@ -13,7 +13,7 @@ extern void CallTask_LeaveOverworld(TaskManager *taskManager);
 extern void *FieldSystem_GetSaveData(void *fieldSystem);
 extern void __real_sub_02078B78(TaskManager *taskManager, u16 *var_p);
 extern void __real_sub_02078B58(TaskManager *taskManager);
-extern void PSPNativeMemLog(const char *fmt, ...);
+#include "../../shared/memlog.h"
 
 static u16 *sResult;
 
