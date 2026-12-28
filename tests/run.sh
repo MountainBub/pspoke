@@ -92,6 +92,9 @@ ss_tests(){
   # movement functions (sub_0205D240/sub_0205D2D0, [SS-MISSING]); Pryce's badge is required for the story.
   if ss_group_wanted ice-mahogany; then ss_build ice WARP_TO=397,4,19 NO_WILD=1
     ss_case ice-mahogany diag-azalea-saved input-icewalk.txt 100 map:397; fi
+  # New Bark Town bedroom PC: the friend's letter exercises an unaligned graphics block header.
+  if ss_group_wanted mailbox-letter; then ss_build mailbox-letter WARP_TO=64,6,5 NO_WILD=1
+    PSP_NATIVE_INTERP=1 ss_case mailbox-letter violet-center-postrod input-mailbox-letter.txt 120 overlay:103 map:64; fi
   # Blackthorn Move Reminder with a Heart Scale: relearn a move. Its state handlers (overlay 68) were never translated.
   if ss_group_wanted move-reminder; then ss_build reminder WARP_TO=291,3,5 NO_WILD=1 SET_FLAGS=0x15E GIVE_ITEM_IDS=93:1
     ss_case move-reminder diag-azalea-saved input-reminder.txt 200 overlay:68 map:291; fi
@@ -252,7 +255,7 @@ if [ "$LIST" = 1 ]; then cat <<'EOF'
 platinum:   boot (quick) quit-combo fast-forward weather-snow weather-sand weather-ash weather-thunder spear-pillar bag-dial-cancel ug-trap-cancel ug-shops pc2f-confirm-cancel oreburgh-belts floaroma-gate underground sing-double move-relearner
             start-menu-exit fly (need --platinum-save)
 soulsilver: smoke (quick) pc catch easychat pokedex apricorn vs-recorder trainer-card options options-confirm options-quit
-            options-b options-scene options-nochange options-after geonet gym-pryce ice-mahogany move-reminder dowsing frontier-factory frontier-tower frontier-hall frontier-castle frontier-arcade feature-mail feature-mailbox feature-ball-capsule feature-photo-album feature-hall-of-fame feature-photo-studio feature-pal-pad feature-safari-areas feature-safari-objects rocket-radio-tower
+            options-b options-scene options-nochange options-after geonet gym-pryce ice-mahogany mailbox-letter move-reminder dowsing frontier-factory frontier-tower frontier-hall frontier-castle frontier-arcade feature-mail feature-mailbox feature-ball-capsule feature-photo-album feature-hall-of-fame feature-photo-studio feature-pal-pad feature-safari-areas feature-safari-objects rocket-radio-tower
             qol-friendship-evo qol-trade-item-evo qol-trade-level-evo qol-repel-yes qol-repel-no
 EOF
 exit 0; fi

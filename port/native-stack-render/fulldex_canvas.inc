@@ -198,7 +198,9 @@ struct Canvas {
     // Keep the VS strip live until composition. During the short reveal
     // sample the field directly, leaving the entire scaling scratch area idle.
     static bool useAreaField(int mode, int width) {
-        return mode == 4 && width == arenaWidth && !banner && !hmSprites;
+        // The horizontal pass borrows engine B, which supplies the SoulSilver field menu.
+        return mode == 4 && width == arenaWidth && !banner && !hmSprites &&
+               !(wideSoulSilver() && menuFrame == frames);
     }
     static int fieldScaleFormat() {
         return flashMask ? GU_PSM_5650 : GU_PSM_8888;
@@ -259,6 +261,14 @@ struct Canvas {
     }
     void fieldBackground() const {
         if (!world) {
+#ifdef PSPOKE_SOULSILVER
+            // Window and blend effects can leave the dialogue baked into
+            // the DS field image. Present that image at its original aspect.
+            if (!whiteTransition()) {
+                panel(top);
+                return;
+            }
+#endif
             crop(top, 0, 0, 256, 192, 0, 0, 480, 272);
             return;
         }

@@ -1,0 +1,31 @@
+--- a/libraries/g2d/src/load/g2d_Load.c
++++ b/libraries/g2d/src/load/g2d_Load.c
+@@ -2,6 +2,13 @@
+ 
+ #include "g2di_Debug.h"
+ 
++/* PSP: a LABL block's size need not be a multiple of 4, so the block after one can start at an unaligned address.
++   The DS tolerates that read; a real PSP faults. */
++typedef struct __attribute__((packed)) {
++    u32 kind;
++    u32 size;
++} UnalignedBlockHeader;
++
+ NNSG2dBinaryBlockHeader * NNS_G2dFindBinaryBlock (NNSG2dBinaryFileHeader * pBinFileHeader, u32 signature)
+ {
+     NNS_G2D_NULL_ASSERT(pBinFileHeader);
+@@ -20,11 +27,12 @@
+             NNSI_G2D_DEBUGMSG0("pCursor->kind = %d\n", pCursor->kind);
+             NNSI_G2D_DEBUGMSG0("signature = %d\n", signature);
+ 
+-            if (pCursor->kind == signature) {
++            const UnalignedBlockHeader * pHeader = (const UnalignedBlockHeader *)pCursor;
++            if (pHeader->kind == signature) {
+                 return pCursor;
+             }
+             #ifdef SDK_PORT
+-            pCursor = (NNSG2dBinaryBlockHeader *)((u64)pCursor + pCursor->size);
++            pCursor = (NNSG2dBinaryBlockHeader *)((u64)pCursor + pHeader->size);
+             #else
+             pCursor = (NNSG2dBinaryBlockHeader *)((u32)pCursor + pCursor->size);
+             #endif

@@ -4681,3 +4681,34 @@ diff -ruN a/src/battle/battle_command.c b/src/battle/battle_command.c
 +        }
          G3_SwapBuffers(GX_SORTMODE_MANUAL, GX_BUFFERMODE_Z);
      }
+--- a/src/title_screen.c
++++ b/src/title_screen.c
+@@ -397,7 +397,7 @@
+         break;
+     case TITLESCREEN_MODEL_STOP:
+         Thunk_G3X_Reset();
+-        RequestSwap3DBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_W);
++        RequestSwap3DBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_Z);
+         animObj->state = TITLESCREEN_MODEL_OFF;
+         break;
+     case TITLESCREEN_MODEL_RUN:
+@@ -506,7 +506,9 @@
+     animData->cameraPos.z = animData->cameraPosStart.z;
+     animData->hooh_lugia.camera = Camera_New(heapID);
+     Camera_Init_FromTargetAndPos(&animData->cameraTarget, &animData->cameraPos, 0xB60, 0, FALSE, animData->hooh_lugia.camera);
+-    Camera_SetPerspectiveClippingPlane(0, FX32_CONST(0.5), animData->hooh_lugia.camera);
++    // Use a finite perspective range for GE transforms. Title swaps use
++    // Z depth so GE and CPU-transformed polygons share the same depth.
++    Camera_SetPerspectiveClippingPlane(FX32_CONST(16), FX32_CONST(8192), animData->hooh_lugia.camera);
+     Camera_ApplyPerspectiveType(0, animData->hooh_lugia.camera);
+     Camera_SetStaticPtr(animData->hooh_lugia.camera);
+     NNS_G3dGlbLightVector(GX_LIGHTID_0, animData->light0Vec.x, animData->light0Vec.y, animData->light0Vec.z);
+@@ -570,7 +572,7 @@
+     }
+     TitleScreenAnimObjs_Run(&animData->hooh_lugia);
+     TitleScreenAnimObjs_Run(&animData->sparkles);
+-    RequestSwap3DBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_W);
++    RequestSwap3DBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_Z);
+     TitleScreenAnim_RunTopScreenGlow(animData);
+     return ret;
+ }

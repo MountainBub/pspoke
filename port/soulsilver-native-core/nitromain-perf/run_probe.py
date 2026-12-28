@@ -62,7 +62,7 @@ marker = run / 'unrelated-marker.txt'
 marker.write_text('Native app probe must preserve unrelated files.\n')
 before = {'rom_sha256': digest(rom), 'eboot_sha256': digest(eboot), 'fixture_sha256': digest(save), 'marker_sha256': digest(marker)}
 (run / 'before.json').write_text(json.dumps(before, indent=2) + '\n')
-command = [str(emulator), *(['-i'] if os.environ.get('PSP_NATIVE_INTERP') else []), '--memstick=' + str(run / 'memstick'), '--timeout=' + str(args.seconds), '--log', '--loglevel=4', '--graphics=software', '--screenshot-save=' + str(run / 'screen.png'), str(stage / 'EBOOT.PBP')]
+command = [str(emulator), *(['--cpu=interpreter'] if os.environ.get('PSP_NATIVE_INTERP') else []), '--memstick=' + str(run / 'memstick'), '--timeout=' + str(args.seconds), '--log', '--loglevel=4', '--graphics=software', '--screenshot-save=' + str(run / 'screen.png'), str(stage / 'EBOOT.PBP')]
 with (run / 'run.log').open('w') as log:
     try:
         result = subprocess.run(command, stdout=log, stderr=log, timeout=args.seconds + 30)

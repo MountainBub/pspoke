@@ -28,6 +28,16 @@ void GF_SndHandleSetInitialVolume(s32 handle,s32 volume) {
     if (volume>127) volume=127;
     NNS_SndPlayerSetInitialVolume(GF_GetSoundHandle(handle),volume);
 }
+extern void __real_NNS_SndPlayerMoveVolume(NNSSndHandle *handle, int volume, int frames);
+void __wrap_NNS_SndPlayerMoveVolume(NNSSndHandle *handle, int volume, int frames) {
+    // The game uses 128 for full volume. The SDK fader indexes a 128-entry
+    // decibel table, so clamp the target before starting the fade.
+    if (volume < 0)
+        volume = 0;
+    if (volume > 127)
+        volume = 127;
+    __real_NNS_SndPlayerMoveVolume(handle, volume, frames);
+}
 int sub_020378CC(void) { return sub_02034044(sub_0203993C()) ? ov00_021E7080() : 0; }
 void sub_02005464(int seq,int handle) {
     const NNSSndSeqParam *p=NNS_SndArcGetSeqParam(seq);

@@ -66,9 +66,9 @@ There is no volume setting in this file.
 
 | Setting | Result in FullDex |
 | --- | --- |
-| Omitted (default) | Uses Platinum’s in-game keyboard with automatic graphics acceleration. |
+| Omitted (default) | Uses the in-game keyboard with automatic graphics acceleration. |
 | `keyboard=software` | Keeps the in-game keyboard and uses CPU rendering. Try this if keys or characters draw incorrectly. |
-| `keyboard=psp` | Opens the PSP system keyboard for naming. The available symbols can differ from Platinum’s keyboard. |
+| `keyboard=psp` | Opens the PSP system keyboard for naming. The available symbols can differ from the in-game keyboard. |
 
 ## Battles and trading
 

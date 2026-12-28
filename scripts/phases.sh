@@ -25,6 +25,8 @@ phase_base(){   # NitroSDK replacement + Platinum decompilation (SoulSilver reus
     set -- $spec; rsync -a --exclude .git "$U/$1/" "$T/$2/"
   done
   (cd "$T/native-graphics/libntr" && patch -p1 -s < "$ROOT/patches/libntr/local-edits.patch")
+  # Mailbox block-header fix by AmerPupo, IbrahimIrfan/pspoke commit 998516a.
+  (cd "$T/native-probe/libntrsystem" && patch -p1 -s < "$ROOT/patches/libntrsystem/local-edits.patch")
   rsync -a "$U/pokeplatinum/" "$T/native-probe/pokeplatinum/"   # keeps .git: gen-game-tables.py uses git ls-tree
   (cd "$T/native-probe/pokeplatinum" && patch -p1 -s < "$ROOT/patches/pokeplatinum/local-edits.patch")
   (cd "$T/native-probe/pokeplatinum" && patch -p1 -s < "$ROOT/patches/pokeplatinum/save-alignment.patch")

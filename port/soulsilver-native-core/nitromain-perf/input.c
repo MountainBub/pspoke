@@ -15,16 +15,21 @@ static const unsigned buttons[12] = {PSP_CTRL_CIRCLE,   PSP_CTRL_CROSS,    PSP_C
                                      PSP_CTRL_UP,       PSP_CTRL_DOWN,     PSP_CTRL_RTRIGGER,
                                      PSP_CTRL_LTRIGGER, PSP_CTRL_TRIANGLE, PSP_CTRL_SQUARE};
 void PSPNativeInputStep(unsigned bits, unsigned ax, unsigned ay) {
-    unsigned combo = PSP_CTRL_SELECT | PSP_CTRL_CROSS, screen = PSP_CTRL_SELECT | PSP_CTRL_LTRIGGER, keys = 0;
-    /* R toggles stylus mode (as on Platinum); SELECT+CROSS still works. R is not forwarded to the game. */
-    if ((bits & PSP_CTRL_RTRIGGER) && !(previous & PSP_CTRL_RTRIGGER))
-        touchMode = !touchMode;
-    if ((bits & combo) == combo && (previous & combo) != combo)
-        touchMode = !touchMode;
-    if ((bits & screen) == screen && (previous & screen) != screen)
-        touchMode = !touchMode;
-    /* SELECT+TRIANGLE (issue #18) switches between both screens and one screen at full height; R still picks
-       which. The two buttons are not passed to the game while held together. */
+    const unsigned screen = PSP_CTRL_SELECT | PSP_CTRL_LTRIGGER;
+    const unsigned tap = PSP_CTRL_CIRCLE;
+    unsigned keys = 0;
+    static unsigned suppressed;
+    suppressed &= bits;
+    // Consume the screen chord through release so trailing L cannot tap.
+    if ((bits & screen) == screen) {
+        suppressed |= screen;
+        if (bits & PSP_CTRL_RTRIGGER)
+            suppressed |= PSP_CTRL_RTRIGGER; // Select + L + R is the quit chord.
+        else if ((previous & screen) != screen)
+            touchMode = !touchMode;
+    }
+    /* SELECT+TRIANGLE (issue #18) switches between both screens and one screen at full height.
+       The two buttons are not passed to the game while held together. */
     /* SELECT+SQUARE toggles 2x fast-forward (frame.c); likewise kept from the game while held together. */
     {
         unsigned layout = PSP_CTRL_SELECT | PSP_CTRL_TRIANGLE, ff = PSP_CTRL_SELECT | PSP_CTRL_SQUARE;
@@ -33,25 +38,25 @@ void PSPNativeInputStep(unsigned bits, unsigned ax, unsigned ay) {
         if ((bits & ff) == ff && (previous & ff) != ff)
             fastForwardToggles++;
         previous = bits;
-        if ((bits & screen) == screen)
-            bits &= ~screen;
         if ((bits & layout) == layout)
             bits &= ~layout;
         if ((bits & ff) == ff)
             bits &= ~ff;
     }
-    bits &= ~PSP_CTRL_RTRIGGER;
+    const unsigned tapping = bits & tap;
+    if (touchMode)
+        suppressed |= tapping;
+    bits &= ~suppressed;
     for (unsigned i = 0; i < 12; i++)
         if (bits & buttons[i])
             keys |= 1u << i;
     int x = point.x, y = point.y;
     /* Stylus mode (user request): only the analog stick moves the cursor, so the D-pad and face
-       buttons keep working as normal DS input. L is the tap and is not passed to the game.
+       buttons keep working as normal DS input. The tap button is reserved while aiming.
        Speed grows with tilt: dead zone 24, up to 5 px/frame at full tilt, sub-pixel steps kept. */
     if (touchMode) {
         static int fx, fy;
         int dx = (int)ax - 128, dy = (int)ay - 128;
-        keys &= ~PAD_BUTTON_L;
         dx = dx > -24 && dx < 24 ? 0 : dx > 0 ? dx - 24 : dx + 24;
         dy = dy > -24 && dy < 24 ? 0 : dy > 0 ? dy - 24 : dy + 24;
         fx += dx * 5 * 256 / 104;
@@ -63,7 +68,7 @@ void PSPNativeInputStep(unsigned bits, unsigned ax, unsigned ay) {
     }
     point.x = x < 0 ? 0 : x > 255 ? 255 : x;
     point.y = y < 0 ? 0 : y > 191 ? 191 : y;
-    point.touch = touchMode && (bits & PSP_CTRL_LTRIGGER) ? 1 : 0;
+    point.touch = touchMode && tapping ? 1 : 0;
     point.validity = TP_VALIDITY_VALID;
     s_reg_PAD_KEYINPUT = (~keys) & PAD_KEYPORT_MASK;
     *(vu16 *)(uintptr_t)HW_BUTTON_XY_BUF = (~keys) & PAD_RCNTPORT_MASK; // PSP has no closing DS lid.

@@ -1,15 +1,6 @@
-/* naming_osk_ss.c - SoulSilver half of the name-entry bypass (see the Platinum
- * original, native-stack-app/naming_osk.c, for the reasoning).
- *
- * The DS naming screen (gOverlayTemplate_NamingScreen) is the one screen that
- * killed a real PSP-3001 on Platinum; nothing suggests SoulSilver's copy is
- * kinder, so it is never constructed here. __wrap_OverlayManager_New swaps the
- * template for the one below. Every naming context - player, rival, nickname,
- * PC box, group, hatched egg - reaches OverlayManager_New (directly, or via
- * CallApplicationAsTask -> FieldSystem_LaunchApplication), so one interception
- * covers them all.
- *
- * On exit it fills in exactly what NamingScreenApp_Exit would have filled in:
+/* SoulSilver naming-screen adapter. Run the game overlay with the shared
+ * keyboard compositor, or substitute the firmware keyboard when requested.
+ * The firmware adapter returns the same result as NamingScreenApp_Exit:
  *
  *   args->nameInputFlat    u16[20] charcodes, EOS terminated
  *   args->nameInputString  the same text as a managed String
@@ -220,15 +211,44 @@ static const OverlayManagerTemplate sOskNamingTemplate = {
     OskNaming_Init, OskNaming_Main, OskNaming_Exit, FS_OVERLAY_ID_NONE,
 };
 
+extern void FullDexNaming(int active);
+extern int FullDexFirmwareKeyboard(void);
+extern BOOL NamingScreenApp_Init(OverlayManager *, int *);
+extern BOOL NamingScreenApp_Main(OverlayManager *, int *);
+extern BOOL NamingScreenApp_Exit(OverlayManager *, int *);
+
+static BOOL NativeNaming_Init(OverlayManager *manager, int *state)
+{
+    if (*state == 0) {
+        PSPNativeMemLog("[KEYBOARD] SoulSilver in-game naming screen");
+        FullDexNaming(TRUE);
+    }
+    return NamingScreenApp_Init(manager, state);
+}
+
+static BOOL NativeNaming_Exit(OverlayManager *manager, int *state)
+{
+    BOOL finished = NamingScreenApp_Exit(manager, state);
+    if (finished)
+        FullDexNaming(FALSE);
+    return finished;
+}
+
+static const OverlayManagerTemplate sNativeNamingTemplate = {
+    NativeNaming_Init, NamingScreenApp_Main, NativeNaming_Exit, FS_OVERLAY_ID_NONE,
+};
+
 extern OverlayManager *__real_OverlayManager_New(const OverlayManagerTemplate *template, void *parentWork, enum HeapID heapID);
 
 OverlayManager *__wrap_OverlayManager_New(const OverlayManagerTemplate *template, void *parentWork, enum HeapID heapID)
 {
-#ifndef PSP_NATIVE_KEEP_DS_NAMING
     if (template == &gOverlayTemplate_NamingScreen) {
-        PSPNativeMemLog("[OSK] substituting PSP keyboard for gOverlayTemplate_NamingScreen");
-        template = &sOskNamingTemplate;
-    }
+#ifdef PSP_NATIVE_OSK_AUTONAME
+        const BOOL firmware = TRUE;
+#else
+        const BOOL firmware = FullDexFirmwareKeyboard();
 #endif
+        template = firmware ? &sOskNamingTemplate : &sNativeNamingTemplate;
+    }
     return __real_OverlayManager_New(template, parentWork, heapID);
 }

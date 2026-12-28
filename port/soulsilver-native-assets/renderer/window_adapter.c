@@ -26,5 +26,15 @@ int SSNativeCaptureWindowRows(SSNativeWindowRow rows[2][192])
     }
     reg_GX_VCOUNT=oldVCount;
     reg_GX_DISPSTAT=(reg_GX_DISPSTAT&~2u)|oldHBlank;
-    return 1;
+    /* Field callbacks can stay installed with every window disabled.
+     * Preserve their IRQ work without forcing window composition. */
+    for(unsigned e=0;e<2;e++){
+        const volatile u16 *display=(const volatile u16*)(PSPNative_GfxRegisters+e*0x1000);
+        if(*display&0xe000)
+            return 1;
+        for(unsigned line=0;line<192;line++)
+            if(rows[e][line].enable)
+                return 1;
+    }
+    return 0;
 }

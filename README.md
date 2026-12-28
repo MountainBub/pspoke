@@ -87,15 +87,13 @@ Launch the game from the PSP Game menu. Leave CPU speed at its default.
 
 ## FullDex controls
 
-Both games use the standard DS button mappings (○ = A, ✕ = B, △ = X, □ = Y, L, START, SELECT and D-pad).
-Platinum also forwards R as the DS R button; SoulSilver reserves R for stylus mode. The screen and stylus controls
-differ between the two games, regardless of the starting layout set in `pspoke.cfg`.
+Both games use the standard DS button mappings (○ = A, ✕ = B, △ = X, □ = Y, L, R, START, SELECT and D-pad).
 
 | Action | Platinum | SoulSilver |
 |---|---|---|
-| Switch screens / toggle stylus mode | SELECT + L | SELECT + L, R or SELECT + ✕ |
+| Switch screens / toggle stylus mode | SELECT + L | SELECT + L |
 | Move stylus cursor | Analog stick in stylus mode | Analog stick in stylus mode |
-| Tap touch screen | ○ in stylus mode | L in stylus mode |
+| Tap touch screen | ○ in stylus mode | ○ in stylus mode |
 | Toggle dual / single-screen view | SELECT + △ | SELECT + △ |
 | Toggle fast-forward | SELECT + □ | SELECT + □ |
 | Return to PSP menu | HOME | L + R + SELECT (waits for the save to finish) |

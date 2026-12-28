@@ -60,9 +60,9 @@ for trying a build on a PSP.
   not anyone's real save). The runner copies them into the throwaway memory stick that
   `port/soulsilver-native-core/nitromain-perf/run_probe.py` stages; your own saves are never read.
 - `port/soulsilver-native-core/nitromain-perf/input-*.txt` are recorded inputs: one line per change,
-  `frame buttons-hex x y` (`0x2000` A, `0x4000` B, `0x10` up, `0x40` down, `0x80` left, `0x20` right, `0x1000`
-  Start, `0x8` Select, `0x200` R, `0x100` L). Frames must strictly increase. R toggles stylus mode.
-  Move the cursor with analog X/Y (centered at 128,128) and hold L to touch the screen. `port/soulsilver-native-play/maploader/gen_script.py`
+  `frame buttons-hex x y` (`0x2000` A, `0x4000` B, `0x10` up, `0x40` down, `0x80` left, `0x20` right, `0x8`
+  Start, `0x1` Select, `0x200` R, `0x100` L). Frames must strictly increase. Use `0x101` (Select + L) to toggle stylus mode.
+  Move the cursor with analog X/Y (centered at 128,128) and hold Circle to touch the screen. `port/soulsilver-native-play/maploader/gen_script.py`
   writes one from short tokens (`A`, `W300`, `U8`, `a12` = tap A 12 times).
 - The test relink passes `PSP_NATIVE_PROBE_FRAMES` so `probe-frame-limit.txt` in the stage folder ends the game
   after the scenario's last input plus a margin, printing `[NATIVE-FRAME] clean bounded probe exit`.
@@ -102,6 +102,7 @@ for trying a build on a PSP.
 | `frontier-factory`, `frontier-tower`, `frontier-hall`, `frontier-castle`, `frontier-arcade` | Start a challenge in each Battle Frontier facility and reach a battle (overlay 12). The Factory uses rentals. The other facilities use `GIVE_PARTY` with three level-100 Pokémon capped to 50. The Frontier was untranslated; the Factory and Hall then crashed in the decomp C's battle setup. |
 | `feature-mail` | Give Grass Mail from the Bag, write it (Easy Chat), then read it from the party (overlay 56). |
 | `feature-mailbox` | Send the mail to the PC and read it from PC > Mailbox (overlay 103). |
+| `mailbox-letter` | Open the Mailbox on the bedroom PC in New Bark Town and read the starting letter in PPSSPP’s interpreter to catch unaligned graphics reads. SDK fix and replay by [AmerPupo in upstream commit 998516a](https://github.com/IbrahimIrfan/pspoke/commit/998516a2923b80e184e0c27827429d3f371f7e2e). |
 | `feature-ball-capsule` | PC > Ball Capsule with seals (overlay 57, whose static initializer the native overlay loader now runs). |
 | `feature-photo-album` | Cameron takes a photo at Olivine Lighthouse 5F (needs the replay date, a Saturday); view it in PC > Photo Album (overlay 109). |
 | `feature-hall-of-fame` | PC > Hall of Fame with a recorded entry (GIVE_HOF) (overlay 64). |
