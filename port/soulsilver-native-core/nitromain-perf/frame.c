@@ -34,6 +34,25 @@ static struct {
         listHitVerts;
     unsigned long long winStart;
 } perf;
+#ifdef PSP_NATIVE_DEV
+extern void FullDexTakeReads(unsigned *, unsigned *, unsigned *);
+extern void PSPNativeReportBatch(int);
+static struct {
+    unsigned frame, interval, game, rom, blocks, seeks, previousPresent, previousGe3D, previousGe2D;
+} framePeak;
+static unsigned presentLast, ge3DLast, ge2DLast, ge3DWindow, ge2DWindow, fenceWindow;
+
+static void LogFramePeak(void) {
+    if (!framePeak.frame)
+        return;
+    PSPNativeMemLog("[FRAME-PEAK] frame=%u interval_us=%u update_us=%u rom_us=%u rom_blocks=%u "
+                    "rom_seeks=%u prev_present_us=%u prev_ge3d_us=%u prev_ge2d_us=%u",
+                    framePeak.frame, framePeak.interval, framePeak.game, framePeak.rom, framePeak.blocks,
+                    framePeak.seeks, framePeak.previousPresent, framePeak.previousGe3D, framePeak.previousGe2D);
+    framePeak.frame = framePeak.interval = 0;
+}
+#endif
+
 static void PerfLine(void) {
     unsigned n = 600;
     unsigned long long now = sceKernelGetSystemTimeWide(), win = now - perf.winStart;
@@ -78,6 +97,9 @@ void PSPNativeFrameInit(void) {
         printf("[NATIVE] renderer init failed %d\n", result);
         abort();
     }
+#ifdef PSP_NATIVE_DEV
+    PSPNativeReportBatch(1);
+#endif
     if (PSPNativeRenderBegin())
         abort();
 }
@@ -87,6 +109,24 @@ void PSPNativeFrameComplete(void) {
     unsigned long long now = sceKernelGetSystemTimeWide();
     if (last)
         gameUs += now - last;
+#ifdef PSP_NATIVE_DEV
+    // Attribute the worst interval to this update and the preceding present.
+    static unsigned long long previousUpdate;
+    unsigned romUs, blocks, seeks;
+    FullDexTakeReads(&romUs, &blocks, &seeks);
+    if (previousUpdate && now - previousUpdate > framePeak.interval) {
+        framePeak.frame = frames;
+        framePeak.interval = (unsigned)(now - previousUpdate);
+        framePeak.game = (unsigned)(now - last);
+        framePeak.rom = romUs;
+        framePeak.blocks = blocks;
+        framePeak.seeks = seeks;
+        framePeak.previousPresent = presentLast;
+        framePeak.previousGe3D = ge3DLast;
+        framePeak.previousGe2D = ge2DLast;
+    }
+    previousUpdate = now;
+#endif
     static unsigned long long lastAudio;
     unsigned long long elapsed = lastAudio ? now - lastAudio : 33333;
     lastAudio = now;
@@ -144,7 +184,16 @@ void PSPNativeFrameComplete(void) {
         }
     }
 #endif
-    renderUs += sceKernelGetSystemTimeWide() - a;
+    unsigned long long present = sceKernelGetSystemTimeWide() - a;
+    renderUs += present;
+#ifdef PSP_NATIVE_DEV
+    unsigned fences;
+    PSPNativeRenderGeProfile(&ge2DLast, &ge3DLast, &fences);
+    ge2DWindow += ge2DLast;
+    ge3DWindow += ge3DLast;
+    fenceWindow += fences;
+    presentLast = (unsigned)present;
+#endif
     frames++;
     if (frames % 10 == 0) {
         struct mallinfo mi = mallinfo();
@@ -154,9 +203,9 @@ void PSPNativeFrameComplete(void) {
     if (frames % 30 == 0) {
         unsigned long long us = sceKernelGetSystemTimeWide() - start;
 #ifdef PSP_NATIVE_DEV
+        static unsigned long long lastUs;
+        unsigned long long win = us - lastUs;
         {
-            static unsigned long long lastUs;
-            unsigned long long win = us - lastUs;
             lastUs = us;
             snprintf(PSPNativeOverlayText, 128, "%4.1f fps", win ? 30000000.0 / win : 0.0);
         }
@@ -171,8 +220,8 @@ void PSPNativeFrameComplete(void) {
             unsigned long long idle = PSPNativeVBlankIdleTake();
             unsigned tb = 0, th = 0, tm = 0, tc = 0, te = 0;
             PSPNativeG3TexProfile(&tb, &th, &tm, &tc, &te);
-            unsigned ge2 = 0, ge3 = 0, gf = 0;
-            PSPNativeRenderGeProfile(&ge2, &ge3, &gf);
+            const unsigned ge2 = ge2DWindow, ge3 = ge3DWindow, gf = fenceWindow;
+            ge2DWindow = ge3DWindow = fenceWindow = 0;
             unsigned lh = 0, lr = 0, le = 0, lb = 0, lv = 0;
             PSPNativeG3ListCacheStats(&lh, &lr, &le, &lb, &lv, 0, 0);
             printf("[NATIVE-FRAME] updates=%u elapsed_us=%llu render=%u average_fps=%.2f window_game_us=%llu "
@@ -183,6 +232,15 @@ void PSPNativeFrameComplete(void) {
                    frames, us, PSPNativeRenderFrameCount(), us ? frames * 1000000.0 / us : 0.0, gameUs / 30,
                    idle / 30, audioUs / 30, renderUs / 30, rb, RenderStage(0), RenderStage(1), g3us / 30,
                    g3n / 30, ge3 / 30, ge2 / 30, tb, th, tm, te, gf, tc / 1024, lh, lr, lv, le, lb);
+            // Share the peak report's card write. The last 30 frames isolate
+            // steady animation from earlier movie and ROM loading costs.
+            if (frames % 300 == 0) {
+                unsigned long long busy = gameUs > idle ? gameUs - idle : 0;
+                PSPNativeMemLog("[FRAME-WINDOW] end=%u n=30 fps=%.2f busy_us=%llu idle_us=%llu "
+                                "audio_us=%llu render_us=%llu ge3d_wait_us=%u ge2d_wait_us=%u binds=%u",
+                                frames, win ? 30000000.0 / win : 0.0, busy / 30, idle / 30,
+                                audioUs / 30, renderUs / 30, ge3 / 30, ge2 / 30, tb / 30);
+            }
             perf.game += gameUs;
             perf.idle += idle;
             perf.audio += audioUs;
@@ -207,6 +265,8 @@ void PSPNativeFrameComplete(void) {
         gameUs = audioUs = renderUs = 0;
     }
 #ifdef PSP_NATIVE_DEV /* on-screen counter and timing lines: DEV builds only */
+    if (frames % 300 == 0)
+        LogFramePeak();
     if (frames % 600 == 0) {
         unsigned long long us = sceKernelGetSystemTimeWide() - start;
         PSPNativeMemLog("[FPS] updates=%u average_fps=%.2f", frames, us ? frames * 1000000.0 / us : 0.0);
@@ -220,17 +280,29 @@ void PSPNativeFrameComplete(void) {
         extern int PSPNativeBackupIdleFor(
             unsigned long long); /* L+R+SELECT: back to the PSP menu, never mid-save */
         if (PSPNativeInputQuitRequested() && PSPNativeBackupIdleFor(2000000ULL)) {
+#ifdef PSP_NATIVE_DEV
+            LogFramePeak();
+#endif
             PSPNativeMemLog("[QUIT] L+R+SELECT: exiting to the PSP menu");
+#ifdef PSP_NATIVE_DEV
+            PSPNativeReportBatch(0);
+#endif
             sceKernelExitGame();
             return;
         }
     }
+#ifdef PSP_NATIVE_DEV
+    PSPNativeReportBatch(0);
+#endif
     if (frameLimit && frames >= frameLimit) {
         puts("[NATIVE-FRAME] clean bounded probe exit");
         sceKernelExitGame();
         return;
     }
     PSPNativeVBlankFrameComplete();
+#ifdef PSP_NATIVE_DEV
+    PSPNativeReportBatch(1);
+#endif
     if (PSPNativeRenderBegin())
         abort();
     last = sceKernelGetSystemTimeWide();

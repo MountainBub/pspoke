@@ -30,7 +30,9 @@ if ! done_ soulsilver-game; then
   step ss-data         bash -c "cd '$T/soulsilver-native-data' && python3 build_data.py"
   step ss-overlays     bash -c "cd '$T/soulsilver-native-overlays' && python3 build_registry.py"
   step ss-codegen      bash -c "cd '$T/soulsilver-native-codegen' && python3 library.py"
-  step ss-maploader    bash -c "cd '$T/soulsilver-native-play/maploader' && python3 port.py --compile"
+  log "ss-maploader: translating field code and compiling it for PSP (can take several minutes)"
+  (cd "$T/soulsilver-native-play/maploader" && python3 -u port.py --compile) 2>&1 |
+    tee "$LOGS/ss-maploader.log" || die "ss-maploader failed (see $LOGS/ss-maploader.log)"
   step ss-movement     bash -c "cd '$T/soulsilver-native-player-movement' && make movement.o terrain.o control.o && psp-ar rcs libss-player-movement.a movement.o terrain.o control.o"
   step ss-menu-sprites bash -c "cd '$T/soulsilver-native-menu-sprites' && make progress.o graphics.o && psp-ar rcs libss-menu-sprites.a progress.o graphics.o"
   step ss-window       bash -c "cd '$T/soulsilver-native-window' && python3 port.py"
@@ -64,6 +66,9 @@ step ss-menu-layout bash -c "cd '$C' && bash rebuild_game_object.sh src/ss_start
 step ss-qol          bash -c "cd '$C' && for f in 'src/text.c text.o none' 'src/item.c item.o none' 'src/pokemon.c pokemon.o none' 'src/script_manager.c script_manager.o none' 'src/scrcmd_c.c scrcmd_c.o none' 'src/move.c move.o none' 'src/party_menu_items.c party_menu_items.o none' 'src/field/scrcmd_message.c field__scrcmd_message.o 1'; do bash rebuild_game_object.sh \$f || exit 1; done"
 log "Linking SoulSilver EBOOT (DEV=$DEV)"
 step ss-layout-overlay make -C "$P" overlay.o
+# ExpHeap frees consult all three graphics registries on every map change.
+step ss-g2d python3 "$ROOT/scripts/fulldex-g2d.py" "$T" --loaders-only
+cp -f "$T/native-audio-app/"fulldex_{NAN,NOB,NCG}.o "$P/"
 step ss-network make -C "$T/native-audio-app" ss_wm.o power.o vram_dirty.o
 cp -f "$T/native-audio-app/"{ss_wm,power,vram_dirty}.o "$P/"
 step ss-sound-engine make -C "$T/native-sound-audio" audio_backend.o audio_engine.o sas_out.o

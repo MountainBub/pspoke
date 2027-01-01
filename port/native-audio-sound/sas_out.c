@@ -298,12 +298,21 @@ static void ApplySoftwareChannel(int v, const SasChan *c, int type, int enabled)
 }
 
 #if defined(PSPOKE_FULLDEX) || defined(PSPOKE_SOULSILVER)
-// Boost the final stereo mix by 3.5 dB. Compress peaks above half
-// scale so the loudest sounds still fit in signed 16-bit PCM.
+// Apply the output curve after either mixer, independently of the game fader.
 static inline short FullDexOutput(short sample)
 {
     int level = sample < 0 ? -(int)sample : sample;
+#ifdef PSPOKE_SOULSILVER
+    // 1.875x gives about +2 dB over Platinum's 1.5x. Keep the soft
+    // knee at 75% output so loud effects still have headroom.
+    level = (level * 15) >> 3;
+    if (level > 24576) {
+        int excess = level - 24576;
+        level = 24576 + (8192 * excess) / (8192 + excess);
+    }
+#else
     level = level <= 16384 ? level + (level >> 1) : 16384 + (level >> 1);
+#endif
     return (short)(sample < 0 ? -level : level);
 }
 #endif

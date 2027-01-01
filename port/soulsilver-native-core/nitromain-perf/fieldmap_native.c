@@ -7,7 +7,7 @@
 #include "constants/init_script_types.h"
 #include "constants/sndseq.h"
 
-#include "field/area_data.h"
+#include "ss_area_load.h"
 #include "field/dynamic_terrain_height.h"
 #include "field/field_3d_object_task.h"
 #include "field/field_control.h"
@@ -69,6 +69,8 @@
 enum FieldMapInitState {
     FIELD_MAP_INIT_STATE_RESET = 0,
     FIELD_MAP_INIT_STATE_LOAD,
+    FIELD_MAP_INIT_STATE_PROPS,
+    FIELD_MAP_INIT_STATE_TERRAIN,
     FIELD_MAP_INIT_STATE_BOTTOM_SCREEN,
     FIELD_MAP_INIT_STATE_DONE
 };
@@ -82,6 +84,7 @@ static BOOL FieldSystem_HasNoGymmick(FieldSystem *fieldSystem);
 static BOOL FieldSystem_UpdateLocationToPlayerPosition(FieldSystem *fieldSystem);
 static BOOL FieldMap_ChangeZone(FieldSystem *fieldSystem);
 static void ov01_021E5FC0(FieldSystem *fieldSystem, u8 flag);
+extern void SSSetWeatherSpriteList(void *list);
 static void ov01_021E6028(void);
 static void BgConfig_Init(BgConfig *bgConfig);
 static void ov01_021E6138(BgConfig *bgConfig);
@@ -118,6 +121,7 @@ static void FieldMap_VBlankCallback(void *fsys) {
 
 extern void SSFieldResources(int active);
 BOOL FieldMap_Init(OverlayManager *man, int *state) {
+    u32 start = sceKernelGetSystemTimeLow();
     u32 offset = 0xDCE6A1;
     BOOL ret = FALSE;
     FieldSystem *fieldSystem = OverlayManager_GetArgs(man);
@@ -212,8 +216,18 @@ BOOL FieldMap_Init(OverlayManager *man, int *state) {
         break;
     case FIELD_MAP_INIT_STATE_LOAD:
         InitGraphicsAndManagers(fieldSystem);
-        AreaDataManager_Load(fieldSystem->areaDataManager, fieldSystem->unkC0, fieldSystem->mapPropAnimationManager, fieldSystem->unkCC, fieldSystem->unk104);
-
+        *state = FIELD_MAP_INIT_STATE_PROPS;
+        // Warm transitions can still finish all three steps in one update.
+        // Fall through.
+    case FIELD_MAP_INIT_STATE_PROPS:
+        if (!SSAreaLoadStep(fieldSystem->areaDataManager, fieldSystem->unkC0, fieldSystem->mapPropAnimationManager,
+                            fieldSystem->unkCC, fieldSystem->unk104, start))
+            return FALSE;
+        *state = FIELD_MAP_INIT_STATE_TERRAIN;
+        if (SSAreaBudgetSpent(start))
+            return FALSE;
+        // Fall through.
+    case FIELD_MAP_INIT_STATE_TERRAIN:
         fieldSystem->mapPropManager = MapPropManager_New(HEAP_ID_FIELD1, fieldSystem->unkC0);
 
         FieldSystem_InitMapLoadManager(fieldSystem);
@@ -360,6 +374,7 @@ BOOL FieldMap_Exit(OverlayManager *man, int *state) {
             AreaLightManager_Free(&fieldSystem->areaLightManager);
             Signpost_Free(fieldSystem->signpost);
             FieldDrawMapNameInfo_Destroy(fieldSystem->unk4->drawMapNameInfo);
+            SSSetWeatherSpriteList(NULL);
             WeatherManager_Delete(fieldSystem->unk4->weatherManager);
             ov01_021FB610(fieldSystem->unk4->unk20);
             HBlankSystem_Delete(fieldSystem->unk4->hBlankSystem);
@@ -629,6 +644,10 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
     extern int FullDexField(void);
     const BOOL wide = GX_GetDispSelect() == GX_DISP_SELECT_MAIN_SUB && FullDexField();
     MtxFx44 originalProjection = NNS_G3dGlb.projMtx;
+    extern int FullDexKeepPausedField(int wide);
+    if (FullDexKeepPausedField(wide))
+        goto drawTasks;
+
     if (wide) {
         MtxFx44 view = originalProjection;
         view._00 = FX_Mul(view._00, (34 * FX32_ONE + 22) / 45);
@@ -666,6 +685,7 @@ static void ov01_021E6220(FieldSystem *fieldSystem) {
     NNS_G3dGlb.flag &= ~(NNS_G3D_GLB_FLAG_INVPROJ_UPTODATE | NNS_G3D_GLB_FLAG_INVCAMERAPROJ_UPTODATE);
     NNS_G3dGlbFlushP();
 
+drawTasks:
     Field3dObjectTaskManager_RunDrawTasks(fieldSystem->unk4->field3dObjectTaskManager);
     if (wide) NNS_G3dGlbSetProjectionMtx(&originalProjection);
     RequestSwap3DBuffers(GX_SORTMODE_AUTO, gG3dDepthBufferingMode);
@@ -812,6 +832,12 @@ static void ov01_021E6580(FieldSystem *fieldSystem) {
 
     fieldSystem->areaLightManager = AreaLightManager_New(fieldSystem->modelAttributes, lightArchiveID);
     fieldSystem->unk4->weatherManager = WeatherManager_New(fieldSystem);
+    // Overlay 1 owns a dedicated particle list. WeatherManager_New stores
+    // the effect context at +0, and ov01_021EB56C draws its list at +8+0xF4.
+    void *effects, *weatherSprites;
+    __builtin_memcpy(&effects, fieldSystem->unk4->weatherManager, sizeof(effects));
+    __builtin_memcpy(&weatherSprites, (u8 *)effects + 8 + 0xF4, sizeof(weatherSprites));
+    SSSetWeatherSpriteList(weatherSprites);
     fieldSystem->unk4->drawMapNameInfo = FieldDrawMapNameInfo_Create(fieldSystem->bgConfig);
     fieldSystem->signpost = Signpost_Init(HEAP_ID_FIELD1);
     fieldSystem->unk4->textureManager = FieldTextureManager_Init();

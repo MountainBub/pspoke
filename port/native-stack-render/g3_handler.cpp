@@ -313,6 +313,31 @@ static G3SIM_MatrixStack_t *getVectorMatrixStack() {
 #define PSP_NATIVE_GE_TRANSFORM 1
 #endif
 static unsigned nativeMatrixGen = 1;
+#ifdef PSPOKE_SOULSILVER
+// Lugia's strips repeatedly restore the same animated bones. A stack
+// index is only a lookup hint: the game can rewrite a slot at any time.
+static unsigned restoredBone;
+struct BoneClip {
+    G3SIM_Matrix_t position, projection, clip;
+    unsigned pose;
+};
+static BoneClip boneClips[32];
+// A pose ID belongs to a validated position/projection pair. Reusing a
+// stack slot with a different matrix must never reuse its projected points.
+static unsigned currentPose, nextPose;
+// Keep a lookup within one Allegrex data cache line, including the
+// through-mode coordinates shared by repeated vertices of the same pose.
+struct alignas(64) ProjectedPoint {
+    unsigned pose;
+    s16 x, y, z;
+    u8 oob;
+    fx32 clipX, clipY, clipZ, clipW;
+    float sx, sy, zf;
+    float screenX, screenY, screenZ;
+};
+static constexpr unsigned pointCacheBits = 13;
+static ProjectedPoint projected[1u << pointCacheBits];
+#endif
 static void NativeFinishPendingVertices();
 static bool NativeHasPendingVertices();
 #ifdef OPT_MATH_LAZYFIN
@@ -375,7 +400,29 @@ static bool clipDirty = false;
 static inline void EnsureClipMatrix() {
     if (clipDirty) {
         clipDirty = false;
+#ifdef PSPOKE_SOULSILVER
+        auto &bone = boneClips[restoredBone];
+        if (G3FastEqual(&bone.position, &currentPositionMatrix, sizeof currentPositionMatrix) &&
+            G3FastEqual(&bone.projection, &currentProjectionMatrix, sizeof currentProjectionMatrix)) {
+            currentPose = bone.pose;
+            currentClipMatrix = bone.clip;
+            memcpy((void *)&s_reg_G3X_CLIPMTX_RESULT_0, &currentClipMatrix, sizeof currentClipMatrix);
+            return;
+        }
+        bone.position = currentPositionMatrix;
+        bone.projection = currentProjectionMatrix;
+#endif
         computeClipMatrixNow();
+#ifdef PSPOKE_SOULSILVER
+        bone.clip = currentClipMatrix;
+        if (++nextPose == 0) {
+            memset(projected, 0, sizeof projected);
+            for (auto &b : boneClips)
+                b.pose = 0;
+            nextPose = 1;
+        }
+        currentPose = bone.pose = nextPose;
+#endif
         OMP_N(1);
     }
 }
@@ -408,23 +455,38 @@ static void computeClipMatrixNow() {
        u32 like the original's two's-complement accumulation. */
     {
         const G3SIM_Matrix_t &P = currentProjectionMatrix, &M = currentPositionMatrix;
-        for (int j = 0; j < 4; j++) {
-            int ks[4], nk = 0;
-            for (int k = 0; k < 4; k++)
-                if (P.nums[k][j])
-                    ks[nk++] = k;
-            for (int i = 0; i < 4; i++) {
-                u32 sum = 0;
-                for (int t = 0; t < nk; t++) {
-                    int k = ks[t];
-                    fx32 a = M.nums[i][k];
-                    if (!a)
-                        continue;
-                    fx32 b = P.nums[k][j];
-                    sum += (a == FX32_ONE) ? (u32)b : (u32)(((s64)a * b + 0x800) >> 12);
-                }
-                currentClipMatrix.nums[i][j] = (fx32)sum;
+#ifdef PSPOKE_SOULSILVER
+        // A field camera uses a sparse perspective projection. Each output
+        // has at most one fractional product. Keep DS rounding per term.
+        if (!(P.nums[0][1] | P.nums[0][2] | P.nums[0][3] | P.nums[1][0] | P.nums[1][2] |
+              P.nums[1][3] | P.nums[2][0] | P.nums[2][1] | P.nums[3][0] | P.nums[3][1] |
+              P.nums[3][3]) && P.nums[2][3] == -FX32_ONE && !M.nums[0][3] && !M.nums[1][3] &&
+            !M.nums[2][3] && M.nums[3][3] == FX32_ONE) {
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 3; ++j)
+                    currentClipMatrix.nums[i][j] = FX_Mul(M.nums[i][j], P.nums[j][j]);
+                currentClipMatrix.nums[i][3] = (fx32)(0u - (u32)M.nums[i][2]);
             }
+            currentClipMatrix.nums[3][2] = (fx32)((u32)currentClipMatrix.nums[3][2] + P.nums[3][2]);
+        } else
+#endif
+            for (int j = 0; j < 4; j++) {
+                int ks[4], nk = 0;
+                for (int k = 0; k < 4; k++)
+                    if (P.nums[k][j])
+                        ks[nk++] = k;
+                for (int i = 0; i < 4; i++) {
+                    u32 sum = 0;
+                    for (int t = 0; t < nk; t++) {
+                        int k = ks[t];
+                        fx32 a = M.nums[i][k];
+                        if (!a)
+                            continue;
+                        fx32 b = P.nums[k][j];
+                        sum += (a == FX32_ONE) ? (u32)b : (u32)(((s64)a * b + 0x800) >> 12);
+                    }
+                    currentClipMatrix.nums[i][j] = (fx32)sum;
+                }
         }
 #ifdef OPT_MATH_ORACLE
         G3SIM_Matrix_t ref;
@@ -1115,9 +1177,29 @@ static float DecodeSignedFx10(unsigned bits) {
         v -= 1024;
     return v * (1.0f / 512.0f);
 }
+#ifdef PSPOKE_SOULSILVER
+extern "C" {
+int ssTitleRendering;
+}
+#endif
 void G3SIM_LightVector(u32 data) {
     static u32 previous[4];
     static bool valid[4];
+#ifdef PSPOKE_SOULSILVER
+    if (ssTitleRendering) {
+        // Capture the light in view space when issued. Subsequent bone
+        // restores rotate the model normals, not the scene illumination.
+        unsigned light = data >> 30;
+        const float x = DecodeSignedFx10(data), y = DecodeSignedFx10(data >> 10);
+        const float z = DecodeSignedFx10(data >> 20);
+        const auto &m = currentVectorMatrix.nums;
+        for (int i = 0; i < 3; ++i)
+            s_G3LightVector[light][i] = (x * m[0][i] + y * m[1][i] + z * m[2][i]) / FX32_ONE;
+        valid[light] = false;
+        ++s_lightGen;
+        return;
+    }
+#endif
     if (valid[data >> 30] && previous[data >> 30] == data) {
         return;
     }
@@ -1129,6 +1211,24 @@ void G3SIM_LightVector(u32 data) {
     s_G3LightVector[lightNum][1] = DecodeSignedFx10(data >> 10);
     s_G3LightVector[lightNum][2] = DecodeSignedFx10(data >> 20);
 }
+
+#ifdef PSPOKE_SOULSILVER
+// The field setup packet replaces both matrices before the first vertex.
+// Only one clip invalidation is needed. A position/vector load also
+// overwrites the position matrix, including its implicit fourth column.
+void G3SIM_FieldCamera(const u32 *projection, const u32 *camera) {
+    memcpy(currentProjectionMatrix.nums, projection, sizeof currentProjectionMatrix.nums);
+    G3SIM_MtxMode(GX_MTXMODE_POSITION_VECTOR);
+    auto &view = currentVectorMatrix.nums;
+    for (int i = 0; i < 4; ++i) {
+        memcpy(view[i], camera + i * 3, 3 * sizeof(fx32));
+        view[i][3] = i == 3 ? FX32_ONE : 0;
+    }
+    currentPositionMatrix = currentVectorMatrix;
+    vectorMayHaveChanged = true;
+    calculateClipMatrix();
+}
+#endif
 
 // Load Matrix
 void G3SIM_MtxLoad43(MtxFx43 *mtx) {
@@ -1242,6 +1342,24 @@ void G3SIM_MtxMult43(MtxFx43 *mtx) {
     G3SIM_Matrix_t currentMatrixCopy;
     fx32 curSum;
     currentMatrix = getCurrentMatrix();
+#if defined(PSPOKE_SOULSILVER) && defined(OPT_MATH_MUL43) && !defined(OPT_MATH_ORACLE)
+    // Unrotated field props translate the camera matrix. Only row three
+    // changes, with identical results for the position and vector stacks.
+    if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR && mtx->_00 == FX32_ONE && mtx->_11 == FX32_ONE &&
+        mtx->_22 == FX32_ONE && !(mtx->_01 | mtx->_02 | mtx->_10 | mtx->_12 | mtx->_20 | mtx->_21)) {
+        auto &m = currentVectorMatrix.nums;
+        for (int j = 0; j < 3; ++j) {
+            u32 sum = (u32)m[3][j] + FX_Mul(mtx->_30, m[0][j]) + FX_Mul(mtx->_31, m[1][j]) +
+                      FX_Mul(mtx->_32, m[2][j]);
+            m[3][j] = (fx32)sum;
+        }
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 3; ++j)
+                currentPositionMatrix.nums[i][j] = m[i][j];
+        calculateClipMatrix();
+        return;
+    }
+#endif
     mtxTemp.nums[0][0] = mtx->_00;
     mtxTemp.nums[0][1] = mtx->_01;
     mtxTemp.nums[0][2] = mtx->_02;
@@ -1433,12 +1551,15 @@ void G3SIM_MtxRestore(u8 idx) {
     G3SIM_MatrixStack_t *curMtxStack = getCurrentMatrixStack();
     G3SIM_Matrix_t *currentMatrix = getCurrentMatrix();
     if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR || s_curMtxMode == GX_MTXMODE_POSITION) {
+#ifdef PSPOKE_SOULSILVER
+        restoredBone = idx & 31;
+#endif
         // Restore to both current position matrix and current vector matrix
         G3SIM_MatrixStack_t *positionMtxStack = getPositionMatrixStack();
         G3SIM_MatrixStack_t *vectorMtxStack = getVectorMatrixStack();
-        memcpy(&currentPositionMatrix, &positionMtxStack->mtxs[idx], sizeof(G3SIM_Matrix_t));
+        currentPositionMatrix = positionMtxStack->mtxs[idx];
         vectorMayHaveChanged = true;
-        memcpy(&currentVectorMatrix, &vectorMtxStack->mtxs[idx], sizeof(G3SIM_Matrix_t));
+        currentVectorMatrix = vectorMtxStack->mtxs[idx];
         calculateClipMatrix();
     } else {
         memcpy(currentMatrix, &curMtxStack->mtxs[idx], sizeof(G3SIM_Matrix_t));
@@ -1462,6 +1583,26 @@ void G3SIM_MtxScale(fx32 *scale) {
 
     G3SIM_Matrix_t *currentMatrix = getCurrentMatrix();
 #ifdef PSPOKE_FULLDEX
+#ifdef PSPOKE_SOULSILVER
+    // The title repeatedly scales by 512. Integral factors have no fractional
+    // bits to round, and unsigned multiplication preserves fixed-point wrap.
+    if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR && s[0] == s[1] && s[1] == s[2] &&
+        !(s[0] & (FX32_ONE - 1)) && !FullDexFieldActive()) {
+        const u32 factor = s[0] / FX32_ONE;
+        if (factor != 1) {
+            for (unsigned i = 0; i < 3; ++i)
+                for (unsigned j = 0; j < 3; ++j) {
+                    currentPositionMatrix.nums[i][j] *= factor;
+                    // Lugia's model scale belongs to positions only. Scaling
+                    // both the light and normal saturates the diffuse term.
+                    if (!ssTitleRendering)
+                        currentVectorMatrix.nums[i][j] *= factor;
+                }
+            calculateClipMatrix();
+        }
+        return;
+    }
+#endif
     // Field model scale changes positions only. Scaling the direction
     // matrix too multiplies the light/normal dot product by scale squared.
     if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR && FullDexFieldActive()) {
@@ -1600,8 +1741,10 @@ static fx32 s_cacheVecMtx[3][3];
 static float s_fVecMtx[3][3];
 static float s_lightVecT[4][3];
 static float s_specTerm[4][3], s_diffTerm[4][3], s_ambTerm[4][3], s_emisF[3];
+#ifndef PSPOKE_SOULSILVER
 static float s_normTab[1024];
 static u8 s_normTabInit;
+#endif
 // A NORMAL command only publishes RGB in this frontend. Keep all derived
 // lighting cache updates on hits; COLOR may have overwritten the published RGB.
 #ifndef PSP_NATIVE_NORMAL_RESULT_CACHE
@@ -1611,8 +1754,27 @@ struct NormalResult {
     u32 data, epoch;
     u8 flags, color[3];
 };
+#if defined(PSPOKE_SOULSILVER) && PSP_NATIVE_NORMAL_RESULT_CACHE
+// Keep normal results usable when a strip returns to a previous bone.
+// Material or light changes invalidate the entry even for the same pose.
+struct BoneLight {
+    fx32 matrix[3][3];
+    float vectors[4][3];
+    u32 epoch, lightGen;
+};
+static BoneLight boneLights[32];
+static u32 nextNormalEpoch = 1;
+static NormalResult normalResults[4096];
+#else
 static NormalResult normalResults[256];
+#endif
 static u32 normalResultEpoch = 1;
+#ifdef PSPOKE_SOULSILVER
+static bool grayLightPair;
+static bool GrayRGB(const u8 *rgb) {
+    return rgb[0] == rgb[1] && rgb[0] == rgb[2];
+}
+#endif
 static void RefreshLightCache() {
     int mtxChanged = 0;
     if (vectorMayHaveChanged) {
@@ -1630,9 +1792,23 @@ static void RefreshLightCache() {
             }
     }
     if (mtxChanged || s_lightCacheGen != s_lightGen) {
-#if PSP_NATIVE_NORMAL_RESULT_CACHE
+#if defined(PSPOKE_SOULSILVER) && PSP_NATIVE_NORMAL_RESULT_CACHE
+        auto &bone = boneLights[restoredBone];
+        if (bone.epoch && bone.lightGen == s_lightGen &&
+            G3FastEqual(s_cacheVecMtx, bone.matrix, sizeof bone.matrix)) {
+            memcpy(s_lightVecT, bone.vectors, sizeof s_lightVecT);
+            normalResultEpoch = bone.epoch;
+            return; // The material terms are already current for this generation.
+        }
+        if (++nextNormalEpoch == 0) {
+            memset(normalResults, 0, sizeof normalResults);
+            memset(boneLights, 0, sizeof boneLights);
+            nextNormalEpoch = 1;
+        }
+        normalResultEpoch = nextNormalEpoch;
+#elif PSP_NATIVE_NORMAL_RESULT_CACHE
         if (++normalResultEpoch == 0) {
-            memset(normalResults, 0, sizeof(normalResults));
+            memset(normalResults, 0, sizeof normalResults);
             normalResultEpoch = 1;
         }
 #endif
@@ -1647,9 +1823,20 @@ static void RefreshLightCache() {
                                 (s_G3LightVector[l][1] * s_fVecMtx[1][2]) +
                                 (s_G3LightVector[l][2] * s_fVecMtx[2][2]);
         }
+#if defined(PSPOKE_SOULSILVER) && PSP_NATIVE_NORMAL_RESULT_CACHE
+        memcpy(bone.matrix, s_cacheVecMtx, sizeof bone.matrix);
+        memcpy(bone.vectors, s_lightVecT, sizeof bone.vectors);
+        bone.lightGen = s_lightGen;
+        bone.epoch = normalResultEpoch;
+#endif
     }
     if (s_lightCacheGen != s_lightGen) {
         s_lightCacheGen = s_lightGen;
+#ifdef PSPOKE_SOULSILVER
+        grayLightPair = GrayRGB(s_g3DiffuseColor) && GrayRGB(s_g3AmbientColor) &&
+                        GrayRGB(s_g3SpecularColor) && GrayRGB(s_g3EmissionColor) &&
+                        GrayRGB(s_G3LightColor[0]) && GrayRGB(s_G3LightColor[1]);
+#endif
         for (int c = 0; c < 3; c++)
             s_emisF[c] = (float)s_g3EmissionColor[c] / 255.0f;
         for (int l = 0; l < 4; l++)
@@ -1664,15 +1851,21 @@ static void RefreshLightCache() {
     }
 }
 void G3SIM_Normal(u32 data) {
+#ifndef PSPOKE_SOULSILVER
     if (!s_normTabInit) {
         for (int i = 0; i < 1024; i++)
             s_normTab[i] = DecodeSignedFx10(i);
         s_normTabInit = 1;
     }
+#endif
     if (vectorMayHaveChanged || s_lightCacheGen != s_lightGen)
         RefreshLightCache();
 #if PSP_NATIVE_NORMAL_RESULT_CACHE
+#ifdef PSPOKE_SOULSILVER
+    NormalResult &result = normalResults[((data ^ normalResultEpoch) * 2654435761u) >> 20];
+#else
     NormalResult &result = normalResults[(data * 2654435761u) >> 24];
+#endif
     if (result.epoch == normalResultEpoch && result.data == data &&
         result.flags == s_curPolygonAttr.lightFlag) {
         memcpy(s_g3CurColor, result.color, 3);
@@ -1681,9 +1874,17 @@ void G3SIM_Normal(u32 data) {
 #endif
     // DS vectors are signed two's-complement 1.9 fixed-point components.
     float normalVectorIn[3];
+#ifdef PSPOKE_SOULSILVER
+    // Signed 1.9 components are exactly representable as floats. Extract
+    // them in registers instead of three random reads from a 4 KiB table.
+    normalVectorIn[0] = ((s32)(data << 22) >> 22) * (1.0f / 512);
+    normalVectorIn[1] = ((s32)(data << 12) >> 22) * (1.0f / 512);
+    normalVectorIn[2] = ((s32)(data << 2) >> 22) * (1.0f / 512);
+#else
     normalVectorIn[0] = s_normTab[data & 0x3FF];
     normalVectorIn[1] = s_normTab[(data >> 10) & 0x3FF];
     normalVectorIn[2] = s_normTab[(data >> 20) & 0x3FF];
+#endif
 
     float normalVector[3];
     normalVector[0] = (normalVectorIn[0] * s_fVecMtx[0][0]) + (normalVectorIn[1] * s_fVecMtx[1][0]) +
@@ -1693,13 +1894,38 @@ void G3SIM_Normal(u32 data) {
     normalVector[2] = (normalVectorIn[0] * s_fVecMtx[0][2]) + (normalVectorIn[1] * s_fVecMtx[1][2]) +
                       (normalVectorIn[2] * s_fVecMtx[2][2]);
 
-    float color[3];
-    color[0] = s_emisF[0];
-    color[1] = s_emisF[1];
-    color[2] = s_emisF[2];
-    for (int lightNum = 0; lightNum < 4; lightNum++) {
-        if ((s_curPolygonAttr.lightFlag >> lightNum) & 1) {
+#ifdef PSPOKE_SOULSILVER
+    // The title lights and material are usually achromatic. Preserve the
+    // original float addition order before applying the texture colour.
+    if (ssTitleRendering && grayLightPair && s_curPolygonAttr.lightFlag == 3) {
+        float value = s_emisF[0];
+        for (int l = 0; l < 2; ++l) {
+            const float *v = s_G3LightVector[l];
+            float diffuse = -(v[0] * normalVector[0] + v[1] * normalVector[1] + v[2] * normalVector[2]);
+            if (diffuse < 0)
+                diffuse = 0;
+            value += s_specTerm[l][0];
+            value += s_diffTerm[l][0] * diffuse;
+            value += s_ambTerm[l][0];
+        }
+        if (value > 1)
+            value = 1;
+        s_g3CurColor[0] = s_g3CurColor[1] = s_g3CurColor[2] = (u8)(value * 255.0f);
+    } else
+#endif
+    {
+        float color[3];
+        color[0] = s_emisF[0];
+        color[1] = s_emisF[1];
+        color[2] = s_emisF[2];
+        // Visit enabled lights in the original order to retain float rounding.
+        for (unsigned lights = s_curPolygonAttr.lightFlag; lights; lights &= lights - 1) {
+            unsigned lightNum = __builtin_ctz(lights);
             const float *lv = s_lightVecT[lightNum];
+#ifdef PSPOKE_SOULSILVER
+            if (ssTitleRendering)
+                lv = s_G3LightVector[lightNum];
+#endif
             float diffuseLevel =
                 (lv[0] * normalVector[0]) + (lv[1] * normalVector[1]) + (lv[2] * normalVector[2]);
             diffuseLevel = diffuseLevel * -1.0f;
@@ -1715,16 +1941,16 @@ void G3SIM_Normal(u32 data) {
             color[1] = color[1] + s_ambTerm[lightNum][1];
             color[2] = color[2] + s_ambTerm[lightNum][2];
         }
+        if (color[0] > 1.0f)
+            color[0] = 1.0f;
+        if (color[1] > 1.0f)
+            color[1] = 1.0f;
+        if (color[2] > 1.0f)
+            color[2] = 1.0f;
+        s_g3CurColor[0] = (u8)(color[0] * 255.0f);
+        s_g3CurColor[1] = (u8)(color[1] * 255.0f);
+        s_g3CurColor[2] = (u8)(color[2] * 255.0f);
     }
-    if (color[0] > 1.0f)
-        color[0] = 1.0f;
-    if (color[1] > 1.0f)
-        color[1] = 1.0f;
-    if (color[2] > 1.0f)
-        color[2] = 1.0f;
-    s_g3CurColor[0] = (u8)(color[0] * 255.0f);
-    s_g3CurColor[1] = (u8)(color[1] * 255.0f);
-    s_g3CurColor[2] = (u8)(color[2] * 255.0f);
 #if PSP_NATIVE_NORMAL_RESULT_CACHE
     result.data = data;
     result.epoch = normalResultEpoch;
@@ -1734,6 +1960,8 @@ void G3SIM_Normal(u32 data) {
 }
 
 // PolygonAttr
+static unsigned packedAlpha;
+
 void G3SIM_PolygonAttr(u32 data) {
     u8 lightFlag = data & 0b1111;
     u8 alpha = (data & 0b111110000000000000000) >> 16;
@@ -1771,6 +1999,7 @@ void G3SIM_PolygonAttr(u32 data) {
     } else {
         s_curPolygonAttr.alpha = (float)alpha / 31.0f;
     }
+    packedAlpha = unsigned(s_curPolygonAttr.alpha * 255.0f + 0.5f) << 24;
 
     switch (cullMode) {
     case GX_CULL_ALL:
@@ -1862,6 +2091,13 @@ void G3SIM_TexCoord(u32 data) {
     // Multiply by the texture matrix
     // See GBATek section on Texture Matrix
     if (s_texImageParam.texCordTransform == 1) {
+        // Axis-aligned texture scales need no cross terms or translation.
+        const auto &m = currentTextureMatrix.nums;
+        if (!(m[0][1] | m[1][0] | m[2][0] | m[2][1] | m[3][0] | m[3][1])) {
+            s_g3NextTexCoordS = (s / 16.0f) * FX_FX32_TO_F32(m[0][0]) + 0.0f;
+            s_g3NextTexCoordT = (t / 16.0f) * FX_FX32_TO_F32(m[1][1]) + 0.0f;
+            return;
+        }
         float texCoordVector[4];
         texCoordVector[0] = (float)s / 16.0f;
         texCoordVector[1] = (float)t / 16.0f;
@@ -1887,6 +2123,10 @@ void G3SIM_TexCoord(u32 data) {
     return;
 }
 
+// DS texture dimensions are powers of two, so their reciprocals are exact.
+// Compute them once per material instead of dividing twice per vertex.
+static float invTexWidth, invTexHeight;
+
 // TexImageParam
 void G3SIM_TexImageParam(u32 data) {
     s_texImageParam.textureOffset = ((u16)data) << 3;
@@ -1896,6 +2136,8 @@ void G3SIM_TexImageParam(u32 data) {
     s_texImageParam.flipT = (data & 0b10000000000000000000) >> 19;
     s_texImageParam.textureSSize = 8 << ((data & 0b11100000000000000000000) >> 20);
     s_texImageParam.textureTSize = 8 << ((data & 0b11100000000000000000000000) >> 23);
+    invTexWidth = 1.0f / s_texImageParam.textureSSize;
+    invTexHeight = 1.0f / s_texImageParam.textureTSize;
     s_texImageParam.textureFormat = (data & 0b11100000000000000000000000000) >> 26;
     s_texImageParam.color0 = (data & 0b100000000000000000000000000000) >> 29;
     s_texImageParam.texCordTransform = (data & 0b11000000000000000000000000000000) >> 30;
@@ -1920,15 +2162,7 @@ void G3SIM_TexPlttBase(u32 data) {
 #include "g3_listcache.h"
 static G3SIM_SlotDerived s_der[4];
 static float s_rgbTab[256];
-static unsigned s_chanTab[256];
-static u8 s_chanTabInit;
-static inline unsigned G3SIM_Channel(float f) {
-    if (f < 0)
-        f = 0;
-    if (f > 1)
-        f = 1;
-    return unsigned(f * 255.0f + 0.5f);
-}
+static u8 s_rgbTabInit;
 /* Preserve all public slot fields while carrying the derived cache with copies. */
 #ifdef OPT_MATH_LAZYFIN
 /* A vertex still pending when the matrix changes is finished later from a copy of the clip
@@ -1958,7 +2192,14 @@ static float VertexZDepth(s32 fxZ, s32 wt) {
     s32 zz;
     if (wt) {
         s32 quotient;
-        if (fxZ >= -131072 && fxZ <= 131071)
+        // Visible perspective vertices often have Z just below W. Divide
+        // the small difference instead, rounding it up to retain truncation.
+        // At 2^18 the unsigned shift wraps to zero and subtracting one
+        // produces exactly the required 2^32 - 1 numerator.
+        u32 gap = (u32)wt - (u32)fxZ;
+        if (fxZ >= 0 && wt > fxZ && gap <= (1u << 18))
+            quotient = 16383 - ((gap << 14) - 1) / (u32)wt;
+        else if (fxZ >= -131072 && fxZ <= 131071)
             quotient = (fxZ * 16384) / wt;
         else
             quotient = ((s64)fxZ * 0x4000) / wt;
@@ -1975,12 +2216,11 @@ static float VertexZDepth(s32 fxZ, s32 wt) {
 
 // Add a vertex
 static void NativeRawVtx(s16 x, s16 y, s16 z) {
-    if (!s_chanTabInit) {
+    if (!s_rgbTabInit) {
         for (int i = 0; i < 256; i++) {
             s_rgbTab[i] = (float)i / 255.0f;
-            s_chanTab[i] = G3SIM_Channel(s_rgbTab[i]);
         }
-        s_chanTabInit = 1;
+        s_rgbTabInit = 1;
     }
     fx32 fxX = x, fxY = y, fxZ = z, fxW = FX32_ONE;
     // Render-only raw geometry; integer Box/Pos paths retain calculateVtxFx.
@@ -1995,8 +2235,8 @@ static void NativeRawVtx(s16 x, s16 y, s16 z) {
     v->g = s_rgbTab[s_g3CurColor[1]];
     v->b = s_rgbTab[s_g3CurColor[2]];
     v->a = s_curPolygonAttr.alpha;
-    v->s = s_g3NextTexCoordS / (float)s_texImageParam.textureSSize;
-    v->t = s_g3NextTexCoordT / (float)s_texImageParam.textureTSize;
+    v->s = s_g3NextTexCoordS * invTexWidth;
+    v->t = s_g3NextTexCoordT * invTexHeight;
 
     d->sx = x / 4096.0f;
     d->sy = y / 4096.0f;
@@ -2007,35 +2247,31 @@ static void NativeRawVtx(s16 x, s16 y, s16 z) {
 #ifdef OPT_MATH_LAZYFIN
     s_slotSnap[s_G3numInPoly] = -1;
 #endif
-    d->color = s_chanTab[s_g3CurColor[0]] | (s_chanTab[s_g3CurColor[1]] << 8) |
-               (s_chanTab[s_g3CurColor[2]] << 16) | (G3SIM_Channel(s_curPolygonAttr.alpha) << 24);
+    // RGB is already quantized to bytes. Only polygon alpha needs rounding.
+    d->color = s_g3CurColor[0] | (s_g3CurColor[1] << 8) | (s_g3CurColor[2] << 16) | packedAlpha;
 
-    s_G3numInPoly++;
-    if (s_primType == GX_BEGIN_QUADS) {
-        if (s_G3numInPoly >= 4) {
-            s_G3numInPoly = 0;
-        }
-    }
-    if (s_primType == GX_BEGIN_TRIANGLES) {
-        if (s_G3numInPoly >= 3) {
-            s_G3numInPoly = 0;
-        }
-    }
-    if (s_primType == GX_BEGIN_QUAD_STRIP) {
-        if (s_G3numInPoly >= 4) {
-            s_G3numInPoly = 2;
-            s_G3drawPoly = 1;
-            s_G3quadStripTriNum++;
-        }
-    }
-    if (s_primType == GX_BEGIN_TRIANGLE_STRIP) {
-        if (s_G3numInPoly >= 3) {
-            s_G3numInPoly = 2;
-            s_G3drawPoly = 1;
+    const bool tri = s_primType == GX_BEGIN_TRIANGLES || s_primType == GX_BEGIN_TRIANGLE_STRIP;
+    if (++s_G3numInPoly < (tri ? 3 : 4))
+        return;
+    if (s_primType == GX_BEGIN_TRIANGLES || s_primType == GX_BEGIN_QUADS) {
+        s_G3numInPoly = 0;
+    } else {
+        s_G3numInPoly = 2;
+        s_G3drawPoly = 1;
+        if (tri)
             s_G3triStripTriNum++;
-        }
+        else
+            s_G3quadStripTriNum++;
     }
-    return;
+}
+
+// Both submission paths must round screen coordinates identically at
+// shared edges, including the intermediate DS viewport conversion.
+static inline bool ProjectXY(fx32 x, fx32 y, fx32 w, float &sx, float &sy) {
+    float fw = FX_FX32_TO_F32(w & 0xffffff);
+    sx = ((FX_FX32_TO_F32(x) + fw) * 256.0f) / (2 * fw) / 128.0f - 1.0f;
+    sy = ((FX_FX32_TO_F32(y) + fw) * 192.0f) / (2 * fw) / 96.0f - 1.0f;
+    return sx > 50 || sx < -50 || sy > 50 || sy < -50;
 }
 
 static void NativeFinishSlot(int i) {
@@ -2051,11 +2287,7 @@ static void NativeFinishSlot(int i) {
 #endif
         calculateVtxFx(&v.x, &v.y, &v.z, &v.w);
     d.finished = 1;
-    float x = FX_FX32_TO_F32(v.x), y = FX_FX32_TO_F32(v.y), w = FX_FX32_TO_F32(v.w & 0xffffff);
-    float sx = ((x + w) * 256.0f) / (2 * w), sy = ((y + w) * 192.0f) / (2 * w);
-    d.sx = sx / 128.0f - 1.0f;
-    d.sy = sy / 96.0f - 1.0f;
-    d.oob = (d.sx > 50.0f || d.sx < -50.0f || d.sy > 50.0f || d.sy < -50.0f);
+    d.oob = ProjectXY(v.x, v.y, v.w, d.sx, d.sy);
     d.zValid = 0;
 }
 static void NativeFinishPendingVertices() {
@@ -2105,8 +2337,16 @@ static bool NativeHasPendingVertices() {
             return true;
     return false;
 }
+#ifdef PSPOKE_SOULSILVER
+static unsigned titleMask;
+static void FinishTitleSlots();
+#endif
 // Keep generic public callers on exact transformed-slot semantics.
 void G3SIM_Vtx(s16 x, s16 y, s16 z) {
+#ifdef PSPOKE_SOULSILVER
+    if (titleMask)
+        FinishTitleSlots();
+#endif
     int i = s_G3numInPoly;
     NativeRawVtx(x, y, z);
     NativeFinishSlot(i);
@@ -2118,7 +2358,6 @@ extern "C" void PSPNativeHWStats(unsigned f) {
     printf("[HW-ELIGIBLE] frame=%u polys=%u mixed=%u old=%u\n", f, hwPoly, hwMixed, hwOld);
     hwPoly = hwMixed = hwOld = 0;
 }
-static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t *fxVerts, int numVerts, const u8 *order);
 extern "C" void PSPNativeRawMode(int);
 void G3SIM_SubmitPolygon(G3SIM_FxVtx_t *fxVerts, int numVerts) {
     PSPNativeRawMode(0);
@@ -2248,48 +2487,52 @@ void G3SIM_SubmitPolygon(G3SIM_FxVtx_t *fxVerts, int numVerts) {
    computation here (w truncation, w==0/wsize over all four slots, z, bounds) is
    order-independent, only the emission order uses it. */
 extern "C" void PSPNativeRawMatrix(const s32 *, unsigned);
-static void NativeSubmitExact(G3SIM_FxVtx_t *fxVerts, int numVerts, const u8 *order) {
-    u8 addPolygon = TRUE;
-    if (numVerts < 3 || numVerts > 4) {
-        SIM_assert_always();
+// Emit a quad's two triangles from four computed vertices. Keep the
+// per-vertex fallback for chunks with fewer than six vertices left.
+template <int N, typename MakeVertex>
+static inline void EmitPolygon(const u8 *order, MakeVertex make) {
+    constexpr unsigned count = N == 4 ? 6 : 3;
+    if (g3ChunkLeft < count) {
+        static constexpr u8 index[] = {0, 1, 2, 2, 3, 0};
+        for (unsigned k = 0; k < count; ++k) {
+            GuVertex v = make(order[index[k]]);
+            G3SIM_AppendVtx(v.u, v.v, v.color, v.x, v.y, v.z);
+        }
         return;
     }
-    // Truncate W to 24 bits (in place, as before)
-    for (int i = 0; i < numVerts; i++)
-        fxVerts[i].w &= 0x00FFFFFF;
+    GuVertex *out = g3ChunkPtr;
+    g3ChunkPtr += count;
+    g3ChunkLeft -= count;
+    g3RecCount += count;
+    out[0] = make(order[0]);
+    out[1] = make(order[1]);
+    out[2] = make(order[2]);
+    if constexpr (N == 4) {
+        out[3] = out[2];
+        out[4] = make(order[3]);
+        out[5] = out[0];
+    }
+}
 
-    // Get the W size and remove the polygon if W is 0
-    u32 wsize = 0;
+template <int numVerts>
+static void NativeSubmitExact(G3SIM_FxVtx_t *fxVerts, const u8 *order) {
+    bool addPolygon = true;
+    u32 bits = 0;
     for (int i = 0; i < numVerts; i++) {
-        u32 w = fxVerts[i].w;
-        if (w == 0) {
-            addPolygon = FALSE;
-        } else {
-            /* Closed form of: while ((w >> wsize) && (wsize < 32)) wsize += 4;
-               i.e. the smallest multiple of 4 >= the bit length of w (max 32), never below the
-               value reached by earlier slots. */
-            u32 need = ((32u - (u32)__builtin_clz(w)) + 3u) & ~3u;
-            if (need > wsize)
-                wsize = need;
-        }
+        u32 w = fxVerts[i].w &= 0x00FFFFFF;
+        bits |= w;
+        if (!w || s_der[i].oob)
+            addPolygon = false;
     }
     float zf[4];
     if (s_SIM_useWBuffer) {
+        if (!addPolygon)
+            return;
+        // The highest set bit across all W values determines the common
+        // nibble-aligned precision. W is already unsigned and at most 24 bits.
+        unsigned mask = bits > 0xfffff ? 0xffff00 : bits > 0xffff ? 0xfffff0 : 0xffffff;
         for (int i = 0; i < numVerts; i++) {
-            s32 w, wshifted;
-            if (wsize < 16) {
-                w = fxVerts[i].w << (16 - wsize);
-                wshifted = w >> (16 - wsize);
-            } else {
-                w = fxVerts[i].w >> (wsize - 16);
-                wshifted = w << (wsize - 16);
-            }
-            s32 z = wshifted;
-            if (z < 0) {
-                z = 0;
-            } else if (z > 0xFFFFFF) {
-                z = 0xFFFFFF;
-            }
+            s32 z = fxVerts[i].w & mask;
             zf[i] = (((float)z / 16777215.0f) * 2.0f) - 1.0f;
         }
     } else {
@@ -2301,36 +2544,162 @@ static void NativeSubmitExact(G3SIM_FxVtx_t *fxVerts, int numVerts, const u8 *or
             zf[i] = s_der[i].zf;
         }
     }
-    for (int i = 0; i < numVerts; i++)
-        if (s_der[i].oob)
-            addPolygon = FALSE;
-
     if (addPolygon) {
-        static const u8 triEmit[3] = {0, 1, 2}, quadEmit[6] = {0, 1, 2, 2, 3, 0};
-        const u8 *emit = numVerts == 4 ? quadEmit : triEmit;
-        int n = numVerts == 4 ? 6 : 3;
         // Through-mode UVs are texels. Raw transforms below keep normalized UVs.
         unsigned shift = TextureReduction::shift(s_texImageParam.textureSSize, s_texImageParam.textureTSize);
         float ss = float(s_texImageParam.textureSSize >> shift), ts = float(s_texImageParam.textureTSize >> shift);
-        for (int k = 0; k < n; k++) {
-            int i = order[emit[k]];
-            const G3SIM_SlotDerived &d = s_der[i];
-            G3SIM_AppendVtx(fxVerts[i].s * ss, fxVerts[i].t * ts, d.color, 128.0f + d.sx * 128.0f,
-                            96.0f - d.sy * 96.0f, zf[i] * 32767.0f + 32768.0f);
-        }
+        EmitPolygon<numVerts>(order, [&](unsigned i) -> GuVertex {
+            const auto &d = s_der[i];
+            return {fxVerts[i].s * ss, fxVerts[i].t * ts, d.color, 128.0f + d.sx * 128.0f,
+                    96.0f - d.sy * 96.0f, zf[i] * 32767.0f + 32768.0f};
+        });
     }
 }
 
 extern "C" void PSPNativeRawMode(int);
+#ifdef PSPOKE_SOULSILVER
+static bool TitleBody() {
+    return ssTitleRendering && s_texImageParam.textureFormat == GX_TEXFMT_PLTT16 &&
+           s_texImageParam.textureSSize == 64 && s_texImageParam.textureTSize == 64;
+}
+
+// Store completed through-mode vertices once per strip vertex. Keep the
+// original slot data alongside it for list captures and mixed primitives.
+struct TitleSlot {
+    GuVertex vertex;
+    struct {
+        fx32 clipX, clipY, clipZ, clipW;
+        float sx, sy, zf;
+        s16 z;
+        u8 oob;
+    } point;
+    unsigned gen;
+    float alpha;
+};
+// Strip vertices can have multiple logical owners. A fifth slot always
+// leaves room for the next vertex without overwriting a shared endpoint.
+static TitleSlot titleSlots[5];
+static unsigned titleIndex[4];
+
+static void FinishTitleSlots() {
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!(titleMask & (1u << i)))
+            continue;
+        auto &v = s_g3PolygonVerts[i];
+        auto &d = s_der[i];
+        const auto &slot = titleSlots[titleIndex[i]];
+        const auto &p = slot.point;
+        v.x = p.clipX;
+        v.y = p.clipY;
+        v.z = p.clipZ;
+        v.w = p.clipW;
+        v.s = slot.vertex.u / 64;
+        v.t = slot.vertex.v / 64;
+        v.r = (slot.vertex.color & 255) / 255.0f;
+        v.g = ((slot.vertex.color >> 8) & 255) / 255.0f;
+        v.b = ((slot.vertex.color >> 16) & 255) / 255.0f;
+        v.a = slot.alpha;
+        d.color = slot.vertex.color;
+        d.gen = slot.gen;
+        d.sx = p.sx;
+        d.sy = p.sy;
+        d.sz = p.z / 4096.0f;
+        d.oob = p.oob;
+        d.zf = p.zf;
+        d.zValid = d.finished = 1;
+    }
+    titleMask = 0;
+}
+
+static void AddTitleVertex(s16 x, s16 y, s16 z) {
+    unsigned i = s_G3numInPoly++;
+    unsigned used = (1u << titleIndex[0]) | (1u << titleIndex[1]) |
+                    (1u << titleIndex[2]) | (1u << titleIndex[3]);
+    titleIndex[i] = __builtin_ctz(~used);
+    auto &slot = titleSlots[titleIndex[i]];
+    unsigned hash = x * 0x9e3779b1u + y * 0x85ebca77u + z * 0xc2b2ae3du;
+    auto &p = projected[hash >> (32 - pointCacheBits)];
+    if (!currentPose || p.pose != currentPose || p.x != x || p.y != y || p.z != z) {
+        fx32 a = x, b = y, c = z, w = FX32_ONE;
+        calculateVtxFxM(currentClipMatrix, &a, &b, &c, &w);
+        float sx, sy;
+        bool oob = ProjectXY(a, b, w, sx, sy);
+        float zf = VertexZDepth(c, w & 0xffffff);
+        p = {currentPose, x, y, z, oob, a, b, c, w, sx, sy, zf,
+             128.0f + sx * 128.0f, 96.0f - sy * 96.0f, zf * 32767.0f + 32768.0f};
+    }
+    slot.point = {p.clipX, p.clipY, p.clipZ, p.clipW, p.sx, p.sy, p.zf, z, p.oob};
+    slot.gen = nativeMatrixGen;
+    slot.alpha = s_curPolygonAttr.alpha;
+    unsigned color = s_g3CurColor[0] | (s_g3CurColor[1] << 8) | (s_g3CurColor[2] << 16) | packedAlpha;
+    // TitleBody requires 64x64 textures, so normalization and the
+    // through-mode texel scale cancel exactly.
+    slot.vertex = {s_g3NextTexCoordS, s_g3NextTexCoordT, color,
+                   p.screenX, p.screenY, p.screenZ};
+    titleMask |= 1u << i;
+    s_der[i].finished = 1;
+#ifdef OPT_MATH_LAZYFIN
+    s_slotSnap[i] = -1;
+#endif
+    bool triangle = s_primType == GX_BEGIN_TRIANGLES || s_primType == GX_BEGIN_TRIANGLE_STRIP;
+    unsigned n = triangle ? 3 : 4;
+    if (s_G3numInPoly < n)
+        return;
+    ++hwPoly;
+    ++hwMixed;
+    ++g3NonRawSubmits;
+    ++s_numG3DrawsThisFrame;
+    PSPNativeRawMode(0);
+    auto visibleAt = [](unsigned k) {
+        auto &point = titleSlots[titleIndex[k]].point;
+        point.clipW &= 0xffffff;
+        return (point.clipW != 0) & !point.oob;
+    };
+    bool visible = visibleAt(0) & visibleAt(1) & visibleAt(2);
+    if (!triangle)
+        visible &= visibleAt(3);
+    const bool strip = s_primType == GX_BEGIN_TRIANGLE_STRIP || s_primType == GX_BEGIN_QUAD_STRIP;
+    s_G3numInPoly = strip ? 2 : 0;
+    auto vertex = [](unsigned k) { return titleSlots[titleIndex[k]].vertex; };
+    if (triangle) {
+        static const u8 odd[] = {0, 1, 2}, even[] = {0, 2, 1};
+        if (strip)
+            ++s_G3triStripTriNum;
+        bool reverse = strip && !(s_G3triStripTriNum & 1);
+        if (visible)
+            EmitPolygon<3>(reverse ? even : odd, vertex);
+        if (strip) {
+            titleIndex[0] = titleIndex[1];
+            titleIndex[1] = titleIndex[2];
+        }
+    } else {
+        static const u8 quad[] = {0, 1, 2, 3}, swapped[] = {0, 1, 3, 2};
+        if (visible)
+            EmitPolygon<4>(strip ? swapped : quad, vertex);
+        if (strip) {
+            ++s_G3quadStripTriNum;
+            titleIndex[0] = titleIndex[2];
+            titleIndex[1] = titleIndex[3];
+            titleIndex[2] = titleIndex[1];
+            titleIndex[3] = titleIndex[0];
+        }
+    }
+}
+#endif
 // A perspective camera with near=0 gives clip Z == W. The GE would divide
 // both by W and lose all depth. Use the DS W-depth path for this projection.
 static bool UseRawTransform() {
+#ifdef PSPOKE_SOULSILVER
+    if (TitleBody())
+        return false;
+#endif
     const auto &p = currentProjectionMatrix.nums;
     return PSP_NATIVE_GE_TRANSFORM &&
            !(s_SIM_useWBuffer && p[2][3] != 0 && p[2][2] == p[2][3] && p[3][2] == 0 && p[3][3] == 0);
 }
 
-static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t *fxVerts, int numVerts, const u8 *order) {
+template <int numVerts>
+static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t *fxVerts, const u8 *order) {
     ++hwPoly;
     bool raw = UseRawTransform();
     for (int i = 0; i < numVerts; i++)
@@ -2346,19 +2715,15 @@ static void G3SIM_SubmitPolygonOrdered(G3SIM_FxVtx_t *fxVerts, int numVerts, con
         for (int i = 0; i < numVerts; i++)
             NativeFinishSlot(i);
         PSPNativeRawMode(0);
-        NativeSubmitExact(fxVerts, numVerts, order);
+        NativeSubmitExact<numVerts>(fxVerts, order);
         return;
     }
     EnsureClipMatrix();
     PSPNativeRawMatrix(&currentClipMatrix.nums[0][0], nativeMatrixGen);
-    static const u8 triEmit[3] = {0, 1, 2}, quadEmit[6] = {0, 1, 2, 2, 3, 0};
-    const u8 *emit = numVerts == 4 ? quadEmit : triEmit;
-    int n = numVerts == 4 ? 6 : 3;
-    for (int k = 0; k < n; k++) {
-        int i = order[emit[k]];
+    EmitPolygon<numVerts>(order, [&](unsigned i) -> GuVertex {
         const auto &d = s_der[i];
-        G3SIM_AppendVtx(fxVerts[i].s, fxVerts[i].t, d.color, d.sx, d.sy, d.sz);
-    }
+        return {fxVerts[i].s, fxVerts[i].t, d.color, d.sx, d.sy, d.sz};
+    });
 }
 
 /* Vertex + primitive assembly (moved here from the frontend's VTX16 case; same slot
@@ -2367,6 +2732,16 @@ extern "C" void G3SIM_VtxAssemble(s16 x, s16 y, s16 z) {
     // Matrix commands update the position matrix before saving pending vertices.
     // Resolve the clip matrix now so a bone change mid-polygon saves the old transform.
     EnsureClipMatrix();
+#ifdef PSPOKE_SOULSILVER
+    // Continue a strip here only if all retained vertices are in title slots.
+    unsigned required = (1u << s_G3numInPoly) - 1;
+    if (TitleBody() && !s_SIM_useWBuffer && (titleMask & required) == required) {
+        AddTitleVertex(x, y, z);
+        return;
+    }
+    if (titleMask)
+        FinishTitleSlots();
+#endif
     NativeRawVtx(x, y, z);
     if (s_G3numInPoly == 0 || s_G3drawPoly == 1) {
         s_G3drawPoly = 0;
@@ -2376,7 +2751,7 @@ extern "C" void G3SIM_VtxAssemble(s16 x, s16 y, s16 z) {
                (0,2,1) for even, (0,1,2) for odd. */
             static const u8 odd[4] = {0, 1, 2, 3}, even[4] = {0, 2, 1, 3};
             int evenStrip = (s_primType == GX_BEGIN_TRIANGLE_STRIP && !(s_G3triStripTriNum & 1));
-            G3SIM_SubmitPolygonOrdered(s_g3PolygonVerts, 3, evenStrip ? even : odd);
+            G3SIM_SubmitPolygonOrdered<3>(s_g3PolygonVerts, evenStrip ? even : odd);
             if (s_primType == GX_BEGIN_TRIANGLE_STRIP) {
                 CopySlot(0, 1);
                 CopySlot(1, 2);
@@ -2388,7 +2763,7 @@ extern "C" void G3SIM_VtxAssemble(s16 x, s16 y, s16 z) {
                giving (c,d,d,c). Same emission order and same final physical state here. */
             static const u8 quad[4] = {0, 1, 2, 3}, quadStrip[4] = {0, 1, 3, 2};
             int strip = (s_primType == GX_BEGIN_QUAD_STRIP);
-            G3SIM_SubmitPolygonOrdered(s_g3PolygonVerts, 4, strip ? quadStrip : quad);
+            G3SIM_SubmitPolygonOrdered<4>(s_g3PolygonVerts, strip ? quadStrip : quad);
             s_numG3DrawsThisFrame++;
             if (strip) {
                 CopySlot(0, 2);
@@ -2469,6 +2844,10 @@ extern "C" int G3SIM_EntryStateMatches(const G3GeomEntryState *s, unsigned deps)
 #endif
 }
 extern "C" void G3SIM_CaptureSlots(G3SlotState *s) {
+#ifdef PSPOKE_SOULSILVER
+    if (titleMask)
+        FinishTitleSlots();
+#endif
 #ifdef OPT_MATH_LAZYFIN
     for (int i = 0; i < 4; i++)
         if (s_slotSnap[i] >= 0) {
@@ -2493,6 +2872,9 @@ extern "C" void G3SIM_CaptureSlots(G3SlotState *s) {
     s->texT = s_g3NextTexCoordT;
 }
 extern "C" void G3SIM_RestoreSlots(const G3SlotState *s) {
+#ifdef PSPOKE_SOULSILVER
+    titleMask = 0;
+#endif
     s_primType = s->prim;
     s_G3numInPoly = s->numInPoly;
     s_G3drawPoly = s->drawPoly;

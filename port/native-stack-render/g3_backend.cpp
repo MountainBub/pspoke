@@ -100,7 +100,8 @@ extern "C" void G3ListReplay(const GuVertex *v, unsigned n) {
    applies as would have at the later flush (state changes always flush before applying). */
 static void DrawVertices(const GuVertex *v, unsigned count, bool copy);
 extern "C" void G3ListDrawDirect(const GuVertex *v, unsigned n) {
-    G3SIM_FlushArray();
+    if (g3ChunkPtr != vertices)
+        G3SIM_FlushArray();
     DrawVertices(v, n, false);
 }
 /* Cache memory the GE may still be reading is freed only after the next sceGuSync. */
@@ -238,11 +239,19 @@ struct DeferredBatch {
     ScePspFMatrix4 clip;
     int depthFunc, front;
     bool cullOn, cullAll, raw, depthWrite, glow, fog;
+#ifdef PSPOKE_SOULSILVER
+    bool title;
+#endif
 };
 #define DEFERRED_MAX 512
 static DeferredBatch deferred[DEFERRED_MAX];
 static unsigned deferredN, deferredHigh;
 static bool replaying, batchDepthWrite;
+#ifdef PSPOKE_SOULSILVER
+// The game has returned from its title callback by the time Present
+// submits translucent batches. Keep the scope of each original draw.
+static bool replayTitle;
+#endif
 static void DrawVertices(const GuVertex *v, unsigned count, bool copy);
 #ifdef PSPOKE_FULLDEX
 extern bool battleWide3D, fieldWide3D;
@@ -338,6 +347,9 @@ extern "C" void G3SIM_FlushDeferred() {
         }
         rawMode = d.raw;
         batchDepthWrite = d.depthWrite;
+#ifdef PSPOKE_SOULSILVER
+        replayTitle = d.title;
+#endif
 #ifdef PSPOKE_FULLDEX
         replayFog = d.fog;
         replayGlow = d.glow;
@@ -379,6 +391,78 @@ extern "C" unsigned G3SIM_DeferredHighWater() {
     deferredHigh = 0;
     return h;
 }
+#ifdef PSPOKE_SOULSILVER
+extern "C" int ssTitleRendering;
+
+static bool caveMask;
+extern "C" void SSCaveMask(int active) {
+    G3SIM_FlushArray();
+    caveMask = active != 0;
+}
+
+// The title's sea mesh crosses the eye plane. The GE can discard an
+// entire triangle when one projected vertex exceeds its coordinate range.
+// Clip in object space against homogeneous planes, leaving room outside
+// the viewport for the GE to rasterize the original perspective and depth.
+static unsigned ClipTitleSea(const GuVertex *src, unsigned count, GuVertex *dst) {
+    const float *m = reinterpret_cast<const float *>(&rawClip);
+    float planes[5][4];
+    for (unsigned plane = 0; plane < 5; ++plane) {
+        const unsigned axis = plane / 2;
+        const float sign = (plane & 1) ? -1.0f : 1.0f;
+        const float margin = plane == 4 ? 1.0f : 2.0f;
+        for (unsigned j = 0; j < 4; ++j)
+            planes[plane][j] = margin * m[4 * j + 3] + sign * m[4 * j + axis];
+    }
+    unsigned written = 0;
+    for (unsigned i = 0; i < count; i += 3) {
+        GuVertex poly[2][8];
+        memcpy(poly[0], src + i, 3 * sizeof(GuVertex));
+        unsigned n = 3;
+        for (unsigned plane = 0; plane < 5 && n >= 3; ++plane) {
+            const float *p = planes[plane];
+            auto distance = [&](const GuVertex &v) {
+                return v.x * p[0] + v.y * p[1] + v.z * p[2] + p[3];
+            };
+            const GuVertex *in = poly[plane & 1];
+            GuVertex *out = poly[1 - (plane & 1)];
+            unsigned next = 0;
+            unsigned prev = n - 1;
+            float a = distance(in[prev]);
+            for (unsigned k = 0; k < n; ++k) {
+                float b = distance(in[k]);
+                if ((a < 0) != (b < 0)) {
+                    // Always start at the inside endpoint so adjacent
+                    // triangles generate identical shared intersections.
+                    const auto &u = in[a < 0 ? k : prev];
+                    const auto &v = in[a < 0 ? prev : k];
+                    float t = a < 0 ? b / (b - a) : a / (a - b);
+                    auto mix = [t](float x, float y) { return x + t * (y - x); };
+                    unsigned color = u.color;
+                    if (color != v.color) {
+                        color = 0;
+                        for (unsigned shift = 0; shift < 32; shift += 8)
+                            color |= unsigned(mix((u.color >> shift) & 255, (v.color >> shift) & 255) + 0.5f) << shift;
+                    }
+                    out[next++] = {mix(u.u, v.u), mix(u.v, v.v), color,
+                                   mix(u.x, v.x), mix(u.y, v.y), mix(u.z, v.z)};
+                }
+                if (b >= 0)
+                    out[next++] = in[k];
+                prev = k;
+                a = b;
+            }
+            n = next;
+        }
+        for (unsigned k = 2; k < n; ++k) {
+            dst[written++] = poly[1][0];
+            dst[written++] = poly[1][k - 1];
+            dst[written++] = poly[1][k];
+        }
+    }
+    return written;
+}
+#endif
 static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
     if (!count || (cullEnabled && cullAll))
         return;
@@ -387,6 +471,40 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
 #elif defined(PSP_NATIVE_G3_HWPROF)
     bool drawS = ((++g3HwDrawAll) & 7) == 0;
     unsigned t0 = drawS ? sceKernelGetSystemTimeLow() : 0;
+#endif
+#ifdef PSPOKE_SOULSILVER
+#ifdef PSPOKE_FULLDEX
+    // The cave mask has a textured opening inside a black skirt. Extend
+    // its outer rim only, preserving the opening and animated Flash scale.
+    // Display lists can point into the model cache, so edit a private copy.
+    if (caveMask && fieldWide3D && rawMode && !replaying) {
+        auto *mask = (GuVertex *)PSPNativeGUGetMemory(count * sizeof(GuVertex));
+        memcpy(mask, v, count * sizeof(GuVertex));
+        for (unsigned i = 0; i < count; ++i) {
+            if (mask[i].x == 5.0f || mask[i].x == -5.0f)
+                mask[i].x *= 2.5f;
+            if (mask[i].y == 3.5f || mask[i].y == -3.5f)
+                mask[i].y *= 2.0f;
+        }
+        v = mask;
+        copy = false;
+    }
+#endif
+    // The repeating 128x128 floor crosses the camera. The 8x128
+    // backdrop behind it only supplies a flat colour at the bottom.
+    constexpr unsigned floorVertices = 106 * 3;
+    const auto &tex = s_texImageParam;
+    if (ssTitleRendering && rawMode && !replaying && count == floorVertices &&
+        tex.textureFormat == GX_TEXFMT_PLTT16 && tex.textureSSize == 128 &&
+        tex.textureTSize == 128 && tex.repeatS && tex.repeatT) {
+        // Five planes add at most five vertices per triangle.
+        static GuVertex clipped[floorVertices * 6];
+        count = ClipTitleSea(v, count, clipped);
+        if (!count)
+            return;
+        v = clipped;
+        copy = true;
+    }
 #endif
     BindTexture();
     TraceVertices(v, count);
@@ -408,6 +526,9 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
         d.count = count;
         d.tex = s_texImageParam;
         d.pltt = s_texPlttBase;
+#ifdef PSPOKE_SOULSILVER
+        d.title = ssTitleRendering;
+#endif
         d.clip = rawClip;
         d.depthFunc = g3DepthFunc;
         d.front = cullFront;
@@ -504,6 +625,53 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
     }
 #endif
     else {
+#if defined(PSPOKE_SOULSILVER) && defined(PSPOKE_FULLDEX)
+        unsigned coverageMask = 255;
+        // Field water and decals often use a single polygon alpha and
+        // a cutout texture. Nearest sampling yields either zero or that
+        // alpha. Only the highest passing stencil replacement survives.
+        // Include the adjacent bin at a rounding boundary on the GE.
+        if (fieldWide3D && !captureCoverage && !g3TexPartialAlpha && !drawingShadow) {
+            const unsigned alpha = v[0].color >> 24;
+            bool uniform = true;
+            for (unsigned i = 1; i < count; ++i)
+                if ((v[i].color >> 24) != alpha) {
+                    uniform = false;
+                    break;
+                }
+            if (uniform) {
+                const unsigned low = (alpha + 14) >> 5;
+                const unsigned high = (alpha + 18) >> 5;
+                coverageMask = high ? 1u << (high - 1) : 0;
+                if (low && low != high)
+                    coverageMask |= 1u << (low - 1);
+            }
+        }
+        if ((replaying ? replayTitle : ssTitleRendering) && !captureCoverage && boundTexture &&
+            boundTexture->titleCoverage) {
+            // GREATER + REPLACE leaves the maximum passing stencil value.
+            // With full vertex alpha only the highest bin per texel matters.
+            // Fading can lower alpha into any earlier bin, so retain them all.
+            coverageMask = boundTexture->titleCoverage;
+            bool binary = boundTexture->titleBinaryAlpha;
+            for (unsigned i = 0; i < count; ++i) {
+                if ((v[i].color >> 24) != 255) {
+                    binary = false;
+                    coverageMask = (1u << (32 - __builtin_clz(coverageMask))) - 1;
+                    break;
+                }
+            }
+            // Preserve deferred ordering and the original depth test. With
+            // nearest sampling and binary alpha, the colour pass rejects
+            // transparent texels and can stamp full coverage in one draw.
+            if (binary && g3DepthFunc == GU_LEQUAL && !depthWrite) {
+                sceGuDepthMask(GU_TRUE);
+                sceGuDrawArray(GU_TRIANGLES, vtype, count, nullptr, submitted);
+                sceGuDepthMask(GU_FALSE);
+                return;
+            }
+        }
+#endif
         sceGuStencilOp(GU_KEEP, GU_KEEP, GU_KEEP);
         if (!depthWrite)
             sceGuDepthMask(GU_TRUE);
@@ -555,6 +723,10 @@ static void DrawVertices(const GuVertex *v, unsigned count, bool copy) {
             sceGuDisable(GU_BLEND);
 #endif
         for (unsigned k = first; k < end; ++k) {
+#if defined(PSPOKE_SOULSILVER) && defined(PSPOKE_FULLDEX)
+            if (!(coverageMask & (1u << k)))
+                continue;
+#endif
             static constexpr unsigned thresholds[] = {15, 95, 207};
             static constexpr unsigned coverage[] = {48, 144, 255};
             unsigned ref = grouped ? coverage[k] : (k == 7 ? 255 : (k + 1) * 32);
@@ -592,11 +764,13 @@ extern "C" void G3SIM_DrawArray() {
 }
 extern "C" void G3SIM_DrawCleanUp() {
     ResetVertices();
+    boundTexture = nullptr;
     rawMatrixGen = 0;
     deferredN = 0;
 }
 extern "C" void G3SIM_FlushArray() {
-    G3SIM_DrawArray();
+    if (g3ChunkPtr != vertices)
+        G3SIM_DrawArray();
     ResetVertices();
 }
 
@@ -618,14 +792,20 @@ extern "C" void PSPNativeRawMatrix(const s32 *m, unsigned gen) {
         return;
     G3SIM_FlushArray();
     rawMode = true;
-    rawMatrixGen = gen;
-    sceGuEnable(GU_CLIP_PLANES);
-    ScePspFMatrix4 clip, identity;
-    float *c = (float *)&clip, *id = (float *)&identity;
-    for (int i = 0; i < 16; i++) {
-        c[i] = m[i] / 4096.0f;
-        id[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    // The combined clip matrix carries every bone transform. Through-mode
+    // draws bypass the GE matrices, so identity persists across those draws.
+    if (!rawMatrixGen) {
+        ScePspFMatrix4 identity{};
+        identity.x.x = identity.y.y = identity.z.z = identity.w.w = 1.0f;
+        sceGuEnable(GU_CLIP_PLANES);
+        sceGuSetMatrix(GU_VIEW, &identity);
+        sceGuSetMatrix(GU_MODEL, &identity);
     }
+    rawMatrixGen = gen;
+    ScePspFMatrix4 clip;
+    float *c = (float *)&clip;
+    for (int i = 0; i < 16; i++)
+        c[i] = m[i] / 4096.0f;
 #ifdef PSPOKE_FULLDEX
     if (battleWide3D)
         for (int i = 0; i < 16; i += 4)
@@ -633,8 +813,6 @@ extern "C" void PSPNativeRawMatrix(const s32 *m, unsigned gen) {
 #endif
     rawClip = clip;
     sceGuSetMatrix(GU_PROJECTION, &clip);
-    sceGuSetMatrix(GU_VIEW, &identity);
-    sceGuSetMatrix(GU_MODEL, &identity);
 }
 
 extern "C" void PSPNativeRawMode(int value) {

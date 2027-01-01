@@ -38,7 +38,6 @@ __attribute__((noreturn)) void ov00_021EDB1C(void){Missing("ov00_021EDB1C");}
 __attribute__((noreturn)) void ov00_021EE490(void){Missing("ov00_021EE490");}
 __attribute__((noreturn)) void ov00_021EE4FC(void){Missing("ov00_021EE4FC");}
 __attribute__((noreturn)) void ov01_021EACBC(void){Missing("ov01_021EACBC");}
-__attribute__((noreturn)) void ov01_021F1A34(void){Missing("ov01_021F1A34");}
 __attribute__((noreturn)) void ov05_0221BE04(void){Missing("ov05_0221BE04");}
 __attribute__((noreturn)) void ov05_0221BE80(void){Missing("ov05_0221BE80");}
 __attribute__((noreturn)) void ov05_0221BF08(void){Missing("ov05_0221BF08");}
@@ -593,9 +592,6 @@ __attribute__((noreturn)) void sub_0205ABB0(void){Missing("sub_0205ABB0");}
 __attribute__((noreturn)) void sub_0205ABD8(void){Missing("sub_0205ABD8");}
 __attribute__((noreturn)) void sub_0205AC4C(void){Missing("sub_0205AC4C");}
 __attribute__((noreturn)) void sub_0205AC70(void){Missing("sub_0205AC70");}
-__attribute__((noreturn)) void sub_020698E8(void){Missing("sub_020698E8");}
-__attribute__((noreturn)) void sub_02069948(void){Missing("sub_02069948");}
-__attribute__((noreturn)) void sub_02069998(void){Missing("sub_02069998");}
 __attribute__((noreturn)) void sub_020957B0(void){Missing("sub_020957B0");}
 __attribute__((noreturn)) void sub_02095838(void){Missing("sub_02095838");}
 __attribute__((noreturn)) void sub_020958C0(void){Missing("sub_020958C0");}

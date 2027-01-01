@@ -4,7 +4,7 @@ enum SSScene {
     SSBag,
     SSPC,
     SSMap,
-    SSPhone,
+    SSGear,
     SSPair,
     SSBottom,
     SSArena,

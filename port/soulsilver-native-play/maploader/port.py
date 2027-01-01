@@ -459,6 +459,7 @@ print('closure', len(closure), 'functions,', sum(m['instructions'] for m in mani
       len(extern), 'external bindings')
 
 if '--compile' in sys.argv:
+    print('Compiling overworld_native.c with psp-gcc. This can take several minutes on one CPU core.', flush=True)
     obj = HERE / 'overworld_native.o'
     r = subprocess.run([str(PSPDEV / 'bin/psp-gcc'), '-O2', '-G0', '-std=gnu99',
                         '-ffunction-sections', '-fdata-sections', '-Wall',

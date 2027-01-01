@@ -3,6 +3,8 @@
 INCDIR = $(PSPDEV)/psp/include $(PSPDEV)/psp/sdk/include ../../native-probe/backing/include ../../native-graphics/alias-proof/include ../../native-probe/generated ../../native-graphics/libntr/include ../../../melon ../../native-render-opt
 SHARED = ../../native-stack-render
 RENDER_DEFINES = -DPSPOKE_SOULSILVER -DPSPOKE_FULLDEX -DPSPOKE_DIRECT_VRAM_STORES
+# Keep the field command decoder and GE submission loops optimized on Allegrex.
+RENDER_EXTRA += -O3
 include $(SHARED)/renderer.mk
 
 RENDER_CLEAN = window_adapter.o window_adapter.d

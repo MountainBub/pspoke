@@ -285,8 +285,11 @@ void sceGuDrawBufferList(int, void *, int) {}
 void sceGuScissor(int, int, int, int) {}
 void sceGuTexFlush() {}
 void sceGuTexSync() {}
+static int fieldRestores;
 void sceGuCopyImage(int, int, int, int w, int h, int sw, void *, int, int, int dw, void *) {
     assert(w == 480 && h == 272 && ((sw == 512 && dw == 480) || (sw == 480 && dw == 512)));
+    if (dw == 512)
+        ++fieldRestores;
 }
 void sceGuTexMode(int, int, int, int) {}
 void *sceGeEdramGetAddr() {
@@ -327,11 +330,15 @@ int main() {
     assert(!CaptureBlendSupported(0xa0108, 0xc0320d05, 0));
     assert(!CaptureBlendSupported(0x10108, 0xc0320d05, 4));
     verify(1, 1);
-    for (int scene : {SSBag, SSPhone, SSMap, SSPair}) {
+    for (int scene : {SSBag, SSMap, SSPair}) {
         SSLayout(scene, 0);
         assert(!Canvas::topOnly() && !FullDexField());
         verify(1, 1);
     }
+    SSLayout(SSGear, 0);
+    assert(!Canvas::topOnly() && !FullDexField());
+    verify(1, 1);
+    assert(endPoint.x == 480 && endPoint.y == 226);
     SSLayout(SSPC, 0);
     verify(2, 1);
     SSLayout(SSLaunch, 0);
@@ -460,6 +467,16 @@ int main() {
     assert(FullDexField());
     verify(1, 0);
     assert(endPoint.x == 480 && endPoint.y == 272);
+#ifdef PSPOKE_SOULSILVER
+    // Encounter wipes can be a separate layer or baked into the DS image.
+    // Neither should inherit the centred dialogue bounds, even on the last tick.
+    FullDex::FullDexEncounterFrame();
+    verify(1, 0);
+    assert(endPoint.x == 480 && endPoint.y == 272);
+    FullDexField();
+    verify(1, 0);
+    assert(endPoint.x == 421);
+#endif
     // Map callbacks may stop for several frames at full white.
     for (unsigned white : {0x4010u, 0x401fu, 0x4010u}) {
         Canvas{&top, &bottom, GU_LINEAR, false, white}.draw();
@@ -471,12 +488,31 @@ int main() {
     verify(1, 0); // previous scene must expire
     assert(endPoint.x == 421);
     FullDex::world = &world;
+#ifdef PSPOKE_SOULSILVER
+    FullDex::FullDexEncounterFrame();
+    FullDexField();
+    verify(1, 0);
+    assert(endPoint.x == 480 && endPoint.y == 272);
+#endif
     assert(FullDex::Canvas::fieldScaleFormat() == GU_PSM_8888);
     FullDex::flashMask = &darkness;
     assert(FullDex::Canvas::fieldScaleFormat() == GU_PSM_5650);
     FullDexField();
     verify(1, 0);
     assert(weatherEdge == 480);
+#ifdef PSPOKE_SOULSILVER
+    // The paused field is scaled once, but the mask must draw on both frames.
+    FullDex::reuseMenuWorld = true;
+    const int beforeMenu = fieldRestores;
+    for (int i = 0; i < 2; ++i) {
+        weatherEdge = 0;
+        FullDexField();
+        FullDexStartMenu();
+        verify(1, 0);
+        assert(weatherEdge == 480 && fieldRestores == beforeMenu + i);
+    }
+    FullDex::reuseMenuWorld = false;
+#endif
     FullDex::flashMask = nullptr;
     for (int stage : {3, 5, 6, 9, 12, 14}) {
         FullDex::FullDexGymState(stage);

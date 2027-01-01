@@ -1,5 +1,5 @@
 TARGET = ss-native-main
-OBJS = vram_dirty.o ss_wm.o g2_asm_abi.o mi_hwaddr.o naming_osk_ss.o osk.o fx_mtx_native.o ss_memlog.o dsprot_native.o area_data_native.o billboard_bootstrap.o fieldmap_native.o map_movement.o field_init.o main_menu_native.o menu_native.o window_adapter.o fade_trace.o g2d_culling.o g2d_culling_proof.o fade_wrapper_test.o g2d_native.o g2d_proof.o overlay.o brightness_native.o brightness_proof.o timer3_psp.o frame.o cadence.o game_aliases.o ssmain_trace.o missing.o sdk_alias.o owner_lock.o backup.o audio_bank.o audio_loader.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o offline.o gx_dma.o main.o platform.o config.o romfs.o romfs_lock.o ss_rom_header.o threads.o alarms.o mi_memory.o mi_dma.o backing.o graphics_registers.o power.o mic_pm.o os_sync.o sdl_threads.o ctrdg_absent.o input.o wifi_check_native.o wifi_task_native.o mwcc_float_ptrs.o sas_out.o palpad_vblank.o
+OBJS = fulldex_NAN.o fulldex_NOB.o fulldex_NCG.o vram_dirty.o ss_wm.o g2_asm_abi.o mi_hwaddr.o naming_osk_ss.o osk.o fx_mtx_native.o ss_memlog.o dsprot_native.o area_data_native.o billboard_bootstrap.o fieldmap_native.o field_effect_anim.o map_movement.o field_init.o main_menu_native.o menu_native.o window_adapter.o fade_trace.o g2d_culling.o g2d_culling_proof.o fade_wrapper_test.o g2d_native.o g2d_proof.o overlay.o brightness_native.o brightness_proof.o timer3_psp.o frame.o cadence.o game_aliases.o ssmain_trace.o missing.o sdk_alias.o owner_lock.o backup.o audio_bank.o audio_loader.o audio_backend.o audio_seq.o audio_exchannel.o audio_channel.o audio_engine.o offline.o gx_dma.o main.o platform.o config.o romfs.o romfs_lock.o ss_rom_header.o threads.o alarms.o mi_memory.o mi_dma.o backing.o graphics_registers.o power.o mic_pm.o os_sync.o sdl_threads.o ctrdg_absent.o input.o wifi_check_native.o wifi_task_native.o mwcc_float_ptrs.o sas_out.o palpad_vblank.o
 INCDIR = include @WORK@/soulsilver-native-core/include @WORK@/soulsilver-native-core/game-include @WORK@/native-probe/generated @WORK@/native-probe/libntrsystem/include @WORK@/native-graphics/libntr/include
 PSP_NATIVE_PROBE_FRAMES ?= 3600
 PSP_NATIVE_PLAY ?= 0
@@ -115,10 +115,10 @@ field_init.o: field_init.c build_field_init.py
 map_movement.o: map_movement.c build_map_movement.py
 	python3 build_map_movement.py
 
-fieldmap_native.o: fieldmap_native.c build_fieldmap.py
+fieldmap_native.o: fieldmap_native.c ss_area_load.h build_fieldmap.py
 	python3 build_fieldmap.py
 
-area_data_native.o: area_data_native.c build_area_data.py
+area_data_native.o: area_data_native.c ss_area_load.h build_area_data.py
 	python3 build_area_data.py
 
 ssmain_trace.o: ../src/main.c trace_main.py

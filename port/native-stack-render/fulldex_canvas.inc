@@ -262,9 +262,9 @@ struct Canvas {
     void fieldBackground() const {
         if (!world) {
 #ifdef PSPOKE_SOULSILVER
-            // Window and blend effects can leave the dialogue baked into
-            // the DS field image. Present that image at its original aspect.
-            if (!whiteTransition()) {
+            // DS windows can bake the wipe into the field. Use the same
+            // screen bounds as the separate encounter layer below.
+            if (!encounterActive() && !whiteTransition()) {
                 panel(top);
                 return;
             }
@@ -295,6 +295,8 @@ struct Canvas {
             }
         }
         sceGuDisable(GU_BLEND);
+    }
+    void fieldEffects() const {
         if (flashMask) {
             sceGuEnable(GU_ALPHA_TEST);
             sceGuAlphaFunc(GU_GREATER, 127, 255);
@@ -309,29 +311,44 @@ struct Canvas {
             DrawBrightness(2, gymDim, 480, 272);
     }
     void field() const {
-        static bool savedHM;
-        const bool cache =
-            world && (hmSprites || (banner && gymBanner())) && !dsWide && !flashMask && !poisonShift(0);
+        // Reuse only the scaled field. The HUD and menu are drawn live below.
+        enum class Backdrop { None, HM, Gym, Menu };
+        static Backdrop saved = Backdrop::None;
+        Backdrop current = Backdrop::None;
+        if (world && !dsWide && !poisonShift(0)) {
+            if (reuseMenuWorld && !banner && !hmSprites)
+                current = Backdrop::Menu;
+            else if (!flashMask && hmSprites)
+                current = Backdrop::HM;
+            else if (!flashMask && banner && gymBanner())
+                current = Backdrop::Gym;
+        }
         auto *screen = (u8 *)sceGeEdramGetAddr() + displayOffset;
-        if (cache && (hmSprites ? savedHM : (!savedHM && reuseGymWorld)) && backdropFrame + 1 == frames &&
-            backdropDim == gymDim) {
+        if (current != Backdrop::None && current == saved && backdropFrame + 1 == frames &&
+            backdropDim == gymDim && (current != Backdrop::Gym || reuseGymWorld)) {
             sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 480, gymBackdrop, 0, 0, 512, screen);
             sceGuTexSync();
             if (hmSprites)
                 ++hmHits;
-            else
+            else if (current == Backdrop::Gym)
                 ++backdropHits;
         } else {
             fieldBackground();
             if (!world)
                 return;
-            if (cache) {
+            if (current != Backdrop::Menu)
+                fieldEffects();
+            if (current != Backdrop::None) {
                 sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 512, screen, 0, 0, 480, gymBackdrop);
                 sceGuTexSync();
             }
         }
-        if (cache) {
-            savedHM = hmSprites != nullptr;
+        // Flash can change while the field is stationary. Keep the mask
+        // above the saved field and below the live menu.
+        if (current == Backdrop::Menu)
+            fieldEffects();
+        if (current != Backdrop::None) {
+            saved = current;
             backdropFrame = frames;
             backdropDim = gymDim;
         }
@@ -352,8 +369,11 @@ struct Canvas {
             const int left = (cut * 362 + 128) / 256;
             crop(top, 0, 0, cut, 192, 0, 0, left, 272);
             crop(top, cut, 0, 256 - cut, 192, left + 118, 0, 362 - left, 272);
-        } else
+        } else if (encounterActive()) {
+            crop(top, 0, 0, 256, 192, 0, 0, 480, 272);
+        } else {
             crop(top, 0, 0, 256, 192, menuFrame == frames ? 118 : 59, 0, 362, 272);
+        }
         sceGuDisable(GU_ALPHA_TEST);
     }
     void button(int id, int u, int v, int w, int h, int x, int y, int dx, int dy) const {
@@ -503,11 +523,9 @@ struct Canvas {
             crop(bottom, 2, 96, 1, 1, 0, 0, 480, 272);
             panel(bottom);
             break;
-        case Bag:
-        case Phone: {
-            const bool bag = s == Bag;
-            const int width = bag ? 288 : 278, left = (480 - width) / 2, split = bag ? 56 : 63;
-            crop(top, 0, bag ? 142 : 16, 256, bag ? 50 : 58, left, 0, width, split);
+        case Bag: {
+            constexpr int width = 288, left = (480 - width) / 2, split = 56;
+            crop(top, 0, 142, 256, 50, left, 0, width, split);
             crop(bottom, 0, 0, 256, 192, left, split, width, 272 - split);
             break;
         }
@@ -565,6 +583,7 @@ struct Canvas {
             if (hud && !pendingBattleMessage())
                 crop(top, 0, 144, 256, 48, 59, 204, 362, 68);
             break;
+        case Gear:
         case Pair:
             drawPair();
             break;

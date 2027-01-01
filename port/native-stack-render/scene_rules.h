@@ -20,7 +20,8 @@ enum Scene {
     Bag,
     PC,
     Map,
-    Phone
+    Gear,
+    FieldChoice
 };
 
 // A scene belongs to one frame. SoulSilver falls back to both screens

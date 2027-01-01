@@ -124,8 +124,16 @@ struct TextureEntry {
     u8 vramcnt[7];
     bool luminous, checkedLight;
     unsigned lastBind;
+#if defined(PSPOKE_SOULSILVER) && defined(PSPOKE_FULLDEX)
+    unsigned titleCoverage;
+    bool titleBinaryAlpha;
+#endif
 };
 static TextureEntry cache[128];
+// Consecutive parts of a skinned model often use the same texture and palette.
+// Only skip GE commands after the normal VRAM validation and cache lookup.
+static const TextureEntry *boundTexture;
+static bool boundRepeatS, boundRepeatT;
 static unsigned cacheSize = 0, cacheBytes = 0, cacheNext = 0;
 static const unsigned kCacheMaxEntries = 128, kCacheMaxBytes = 2 * 1024 * 1024;
 // A hint only changes probe order. Eviction can move entries, so every
@@ -198,6 +206,7 @@ extern "C" void PSPNativeG3CacheStats(unsigned *entries, unsigned *bytes, unsign
 extern "C" void PSPNativeGUTextureFence();
 // Called only after sceGuSync has completed every queued texture read.
 extern "C" void PSPNativeG3TexturesComplete() {
+    boundTexture = nullptr;
     for (unsigned i = 0; i < cacheSize; i++)
         cache[i].queued = false;
 }
@@ -215,6 +224,7 @@ static void EvictOne() {
 #endif
     if (cache[i].queued)
         PSPNativeGUTextureFence();
+    boundTexture = nullptr; // Eviction can reuse or move a slot.
     TextureEntry &e = cache[i];
     if (e.queued) {
         PSPNativeFatal("incomplete texture eviction fence");
@@ -232,21 +242,29 @@ static void EvictOne() {
 static bool g3TexPartialAlpha = false;
 #include "lighting.h"
 static bool particlePass, g3Luminous;
+static void DisableTexture() {
+    boundTexture = nullptr;
+    sceGuDisable(GU_TEXTURE_2D);
+}
 static void BindTexture() {
     const auto &p = s_texImageParam;
     g3TexPartialAlpha = false;
     g3Luminous = false;
     // Untextured translucent polygons also need source-alpha blending,
     // even if they are the first primitive after the frame reset.
-    sceGuEnable(GU_BLEND);
-    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    // A live texture binding also means the 3D blend state was established.
+    // The additive and coverage passes restore it before returning.
+    if (!boundTexture) {
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    }
     if (p.textureFormat == 0) {
-        sceGuDisable(GU_TEXTURE_2D);
+        DisableTexture();
         return;
     }
     if (p.textureFormat == GX_TEXFMT_COMP4x4) {
         printf("[TEXTURE] unsupported format%u (4x4 compressed)\n", p.textureFormat);
-        sceGuDisable(GU_TEXTURE_2D);
+        DisableTexture();
         return;
     }
     /* DS mirrored repeat (repeat+flip on an axis): the GE has no mirror mode, so the texture is cached
@@ -277,7 +295,7 @@ static void BindTexture() {
                    p.textureFormat, unsigned(p.textureSSize), unsigned(p.textureTSize),
                    unsigned(p.textureOffset), unsigned(s_texPlttBase));
         }
-        sceGuDisable(GU_TEXTURE_2D);
+        DisableTexture();
         return;
     }
     TextureEntry *entry = nullptr;
@@ -387,7 +405,7 @@ static void BindTexture() {
             if (cacheOversize <= 8 || cacheOversize % 600 == 0)
                 printf("[TEXTURE] oversize texture %ux%u fmt=%u needs=%u cap=%u; drawing untextured\n", w, h,
                        p.textureFormat, totalBytes, kCacheMaxBytes);
-            sceGuDisable(GU_TEXTURE_2D);
+            DisableTexture();
             return;
         }
         while (cacheSize >= kCacheMaxEntries || (cacheSize && cacheBytes + totalBytes > kCacheMaxBytes))
@@ -410,7 +428,7 @@ static void BindTexture() {
                            "drawing untextured\n",
                            bytes, texBytes + palBytes, (unsigned)sceKernelMaxFreeMemSize(),
                            (unsigned)sceKernelTotalFreeMemSize());
-                sceGuDisable(GU_TEXTURE_2D);
+                DisableTexture();
                 return;
             }
             EvictOne();
@@ -462,7 +480,7 @@ static void BindTexture() {
                 free(entry->snapshot);
                 *entry = {};
                 cacheSize--;
-                sceGuDisable(GU_TEXTURE_2D);
+                DisableTexture();
                 return;
             }
         }
@@ -494,6 +512,22 @@ static void BindTexture() {
                     G3SIM_DecodeTexA3I5(codes, pal, (u8 *)entry->clut, 16, 16);
                 else
                     G3SIM_DecodeTexA5I3(codes, pal, (u8 *)entry->clut, 16, 16);
+#if defined(PSPOKE_SOULSILVER) && defined(PSPOKE_FULLDEX)
+                // Nearest sampling can only select codes present in the image.
+                // Cache the highest passing stencil bin for each used alpha.
+                // Zero means no shortcut, including fully transparent images.
+                if (w == 128 && h == 128) {
+                    unsigned mask = 0;
+                    bool binary = true;
+                    for (unsigned j = 0; j < w * h; ++j) {
+                        unsigned alpha = entry->clut[src[j]] >> 24;
+                        binary &= alpha == 0 || alpha == 255;
+                        mask |= 1u << ((alpha + 16) >> 5);
+                    }
+                    entry->titleCoverage = mask >> 1;
+                    entry->titleBinaryAlpha = binary;
+                }
+#endif
             } else
                 for (unsigned i = 0; i < clutBytes / 4; i++) {
                     if (p.textureFormat == GX_TEXFMT_PLTT4 && i >= 4) {
@@ -581,16 +615,33 @@ static void BindTexture() {
     entry->queued = true;
     g3TexPartialAlpha = entry->partialAlpha;
     g3Luminous = entry->luminous;
-    sceGuEnable(GU_TEXTURE_2D);
+    if (entry == boundTexture && boundRepeatS == p.repeatS && boundRepeatT == p.repeatT)
+        return;
+    // These sampler settings survive a texture change within the same
+    // GE pass. A reset, eviction or untextured draw clears boundTexture.
+    const bool firstBind = !boundTexture;
+    const bool changeScale = firstBind || entry->mirS != boundTexture->mirS || entry->mirT != boundTexture->mirT;
+    const bool changeWrap = firstBind || boundRepeatS != p.repeatS || boundRepeatT != p.repeatT;
+    const bool changeMode = firstBind || boundTexture->psm != entry->psm;
+    boundTexture = entry;
+    boundRepeatS = p.repeatS;
+    boundRepeatT = p.repeatT;
+    if (firstBind) {
+        sceGuEnable(GU_TEXTURE_2D);
+        sceGuTexOffset(0.0f, 0.0f);
+        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+        sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    }
     if (entry->clut) {
-        sceGuClutMode(GU_PSM_8888, 0, entry->psm == GU_PSM_T4 ? 15 : 255, 0);
+        if (changeMode)
+            sceGuClutMode(GU_PSM_8888, 0, entry->psm == GU_PSM_T4 ? 15 : 255, 0);
         sceGuClutLoad(entry->psm == GU_PSM_T4 ? 2 : 32, entry->clut);
     }
-    sceGuTexMode(entry->psm, 0, 0, GU_FALSE);
+    if (changeMode)
+        sceGuTexMode(entry->psm, 0, 0, GU_FALSE);
     sceGuTexImage(0, entry->texW, entry->texH, entry->stride, entry->pixels);
-    sceGuTexScale(entry->mirS ? 0.5f : 1.0f, entry->mirT ? 0.5f : 1.0f);
-    sceGuTexOffset(0.0f, 0.0f);
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-    sceGuTexWrap(p.repeatS ? GU_REPEAT : GU_CLAMP, p.repeatT ? GU_REPEAT : GU_CLAMP);
+    if (changeScale)
+        sceGuTexScale(entry->mirS ? 0.5f : 1.0f, entry->mirT ? 0.5f : 1.0f);
+    if (changeWrap)
+        sceGuTexWrap(p.repeatS ? GU_REPEAT : GU_CLAMP, p.repeatT ? GU_REPEAT : GU_CLAMP);
 }

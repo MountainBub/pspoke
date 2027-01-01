@@ -103,7 +103,21 @@ static_assert(arenaLeft >= marginGuard);
 static bool starterActive() {
     return stamp == frames && scene == Starter;
 }
+static bool reuseMenuWorld;
 static unsigned menuFrame = ~0u;
+#ifdef PSPOKE_SOULSILVER
+static unsigned encounterFrame = ~0u;
+extern "C" void FullDexEncounterFrame() {
+    encounterFrame = frames;
+}
+#endif
+static bool encounterActive() {
+#ifdef PSPOKE_SOULSILVER
+    return encounterFrame == frames;
+#else
+    return false;
+#endif
+}
 static bool battlePanel() {
     return stamp == frames &&
            (scene == Arena || scene == First || scene == Commands || (scene == Moves && selection >= 0));
@@ -164,11 +178,15 @@ extern "C" int FullDexStarter() {
     return 1;
 }
 #ifdef PSPOKE_SOULSILVER
+extern "C" void FullDexFieldChoice() {
+    if (soulSilverWide && SingleLayout())
+        FullDex::show(FullDex::FieldChoice);
+}
 extern "C" void SSLayout(int app, int cursor) {
     using namespace FullDex;
     if (!soulSilverWide || !SingleLayout() || displayMode == 2)
         return;
-    static const Scene scenes[] = {Launch, Bag, PC, Map, Phone, Pair, Bottom, Arena, First, Commands, Moves};
+    static const Scene scenes[] = {Launch, Bag, PC, Map, Gear, Pair, Bottom, Arena, First, Commands, Moves};
     static_assert(sizeof(scenes) / sizeof(*scenes) == SSMoves + 1);
     if ((unsigned)app <= SSMoves)
         show(scenes[app], cursor);

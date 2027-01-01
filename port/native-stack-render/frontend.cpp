@@ -395,6 +395,46 @@ void SIM_HandleG3Command(draw_msg_t *msg) {
     }
     g3ProfCalls++;
 }
+// Animated meshes interleave matrix restores with delta vertices, so they
+// must be decoded each frame. Update the previous vertex directly instead
+// of sending another synthetic VTX16 command through the dispatcher.
+static inline void SubmitDeltaVertex(u32 word) {
+    prevXYZ.x += (s16)(word << 6) >> 6;
+    prevXYZ.y += (s16)(word >> 4) >> 6;
+    prevXYZ.z += (s16)(word >> 14) >> 6;
+    G3SIM_VtxAssemble(prevXYZ.x, prevXYZ.y, prevXYZ.z);
+}
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_G3_STATS)
+extern "C" int ssTitleRendering;
+// The title's animated strips repeat a three-command cycle across
+// four-opcode blocks. All three commands consume exactly one word.
+static inline bool SubmitTitleBlock(unsigned ops, const u32 *args) {
+    constexpr unsigned n = G3OP_NORMAL, t = G3OP_TEXCOORD, d = G3OP_VTX_DIFF;
+    switch (ops) {
+    case n | d << 8 | t << 16 | n << 24:
+        G3SIM_Normal(args[0]);
+        SubmitDeltaVertex(args[1]);
+        G3SIM_TexCoord(args[2]);
+        G3SIM_Normal(args[3]);
+        break;
+    case t | n << 8 | d << 16 | t << 24:
+        G3SIM_TexCoord(args[0]);
+        G3SIM_Normal(args[1]);
+        SubmitDeltaVertex(args[2]);
+        G3SIM_TexCoord(args[3]);
+        break;
+    case d | t << 8 | n << 16 | d << 24:
+        SubmitDeltaVertex(args[0]);
+        G3SIM_TexCoord(args[1]);
+        G3SIM_Normal(args[2]);
+        SubmitDeltaVertex(args[3]);
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+#endif
 static void SIM_HandleG3CommandImpl(draw_msg_t *msg) {
     u32 temp;
     switch (msg->type) {
@@ -466,20 +506,9 @@ static void SIM_HandleG3CommandImpl(draw_msg_t *msg) {
         msg->data.xyz.x = prevXYZ.x;
         SIM_HandleG3Command(msg);
         break;
-    case DRAW_CMD_G3_VTXDIFF: {
-        // The conversion works a bit different from vtx10
-        msg->type = DRAW_CMD_G3_VTX16;
-        temp = msg->data.numU32;
-
-        s16 x = (s16)((temp & 0x000003FF) << 6) >> 6;
-        s16 y = (s16)((temp & 0x000FFC00) >> 4) >> 6;
-        s16 z = (s16)((temp & 0x3FF00000) >> 14) >> 6;
-
-        msg->data.xyz.x = prevXYZ.x + x;
-        msg->data.xyz.y = prevXYZ.y + y;
-        msg->data.xyz.z = prevXYZ.z + z;
-        SIM_HandleG3Command(msg);
-    } break;
+    case DRAW_CMD_G3_VTXDIFF:
+        SubmitDeltaVertex(msg->data.numU32);
+        break;
     case DRAW_CMD_G3_VTX10:
         msg->type = DRAW_CMD_G3_VTX16;
         // Convert to fx16
@@ -693,6 +722,90 @@ static void OracleOp(const draw_msg_t *before, const draw_msg_t *fast, u8 *param
                oracleMismatch, oraclePureChecked, oraclePureMismatch);
 }
 #endif
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_DECODE_ORACLE) && !defined(PSP_NATIVE_G3_STATS)
+// Nitro emits the same state-only packets for each field prop and material.
+// Match the entire opcode stream before consuming any parameters. They have
+// no geometry to record, so bypass the list cache and generic message decoder.
+static constexpr unsigned PackOps(unsigned a, unsigned b, unsigned c = 0, unsigned d = 0) {
+    return a | (b << 8) | (c << 16) | (d << 24);
+}
+
+extern void G3SIM_FieldCamera(const u32 *projection, const u32 *camera);
+
+static bool FieldSetup(u32 *w, unsigned bytes) {
+    // Single-command lists still include the whole padded opcode word.
+    if (bytes == 4 && (w[0] == G3OP_MTX_PUSH || w[0] == G3OP_END)) {
+        if (w[0] == G3OP_MTX_PUSH)
+            G3SIM_MtxPush();
+        ++g3ProfCalls;
+        return true;
+    }
+    if (bytes == 8) {
+        switch (w[0]) {
+        case G3OP_MTX_POP:
+            G3SIM_MtxPop((u8)w[1]);
+            break;
+        case G3OP_POLYGON_ATTR:
+            G3SIM_PolygonAttr(w[1]);
+            break;
+        case G3OP_BEGIN:
+            G3SIM_Begin(static_cast<GXBegin>((u8)w[1]));
+            break;
+        default:
+            return false;
+        }
+        ++g3ProfCalls;
+        return true;
+    }
+    if (bytes == 4 * 4 && w[0] == G3OP_BOX_TEST) {
+        const s16 *box = reinterpret_cast<const s16 *>(w + 1);
+        G3SIM_BoxTest(box[0], box[1], box[2], box[3], box[4], box[5]);
+        ++g3ProfCalls;
+        return true;
+    }
+    if (bytes == 7 * 4 && w[0] == PackOps(G3OP_DIF_AMB, G3OP_SPE_EMI, G3OP_POLYGON_ATTR) &&
+        w[4] == PackOps(G3OP_TEXIMAGE_PARAM, G3OP_TEXPLTT_BASE)) {
+        G3SIM_DiffAmb(w[1]);
+        G3SIM_SpecEmi(w[2]);
+        G3SIM_PolygonAttr(w[3]);
+        G3SIM_FlushArray();
+        G3SIM_TexImageParam(w[5]);
+        G3SIM_FlushArray();
+        G3SIM_TexPlttBase(w[6]);
+        g3ProfCalls += 5;
+        return true;
+    }
+    if (bytes == 4 * 4 && w[0] == G3OP_MTX_SCALE) {
+        G3SIM_MtxScale(reinterpret_cast<fx32 *>(w + 1));
+        ++g3ProfCalls;
+        return true;
+    }
+    // NNS_G3dGlbFlushP sends projection, camera, lights and base transform.
+    if (bytes != 63 * 4 || w[0] != PackOps(G3OP_MTX_MODE, G3OP_MTX_LOAD_4x4, G3OP_MTX_MODE, G3OP_MTX_LOAD_4x3) ||
+        w[1] != GX_MTXMODE_PROJECTION || w[18] != GX_MTXMODE_POSITION_VECTOR ||
+        w[31] != PackOps(G3OP_LIGHT_VECTOR, G3OP_LIGHT_VECTOR, G3OP_LIGHT_VECTOR, G3OP_LIGHT_VECTOR) ||
+        w[36] != PackOps(G3OP_DIF_AMB, G3OP_SPE_EMI, G3OP_POLYGON_ATTR, G3OP_VIEWPORT) ||
+        w[41] != PackOps(G3OP_LIGHT_COLOR, G3OP_LIGHT_COLOR, G3OP_LIGHT_COLOR, G3OP_LIGHT_COLOR) ||
+        w[46] != PackOps(G3OP_MTX_MULT_4x3, G3OP_MTX_SCALE, G3OP_TEXIMAGE_PARAM))
+        return false;
+    G3SIM_FieldCamera(w + 2, w + 19);
+    for (int i = 32; i < 36; ++i)
+        G3SIM_LightVector(w[i]);
+    G3SIM_DiffAmb(w[37]);
+    G3SIM_SpecEmi(w[38]);
+    G3SIM_PolygonAttr(w[39]);
+    // The viewport command at word 40 is a no-op in the regular decoder.
+    for (int i = 42; i < 46; ++i)
+        G3SIM_LightColor(w[i]);
+    G3SIM_MtxMult43(reinterpret_cast<MtxFx43 *>(w + 47));
+    G3SIM_MtxScale(reinterpret_cast<fx32 *>(w + 59));
+    G3SIM_FlushArray();
+    G3SIM_TexImageParam(w[62]);
+    g3ProfCalls += 19;
+    return true;
+}
+#endif
+
 static void ProcessCommandList(draw_msg_t *msg) {
 #if defined(OPT_PRESCAN) || defined(OPT_FASTDECODE) || defined(PSP_NATIVE_DECODE_ORACLE)
     if (!g3OpInfoReady)
@@ -700,6 +813,10 @@ static void ProcessCommandList(draw_msg_t *msg) {
 #endif
     const void *listPtr = msg->data.ptr;
     unsigned listSize = msg->size;
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_DECODE_ORACLE) && !defined(PSP_NATIVE_G3_STATS)
+    if (submittingField && !((uintptr_t)listPtr & 3) && FieldSetup(static_cast<u32 *>(msg->data.ptr), listSize))
+        return;
+#endif
     G3CAT_BEGIN();
     G3OP_SAMPLE();
 #ifdef PSP_NATIVE_LIST_TRACE
@@ -892,33 +1009,89 @@ record_anyway:
         draw_msg_t tempMsg;
         cmdBlockPtr = static_cast<G3SIM_CommandBlock_t *>(msg->data.ptr);
         G3StatsList(msg->data.ptr, msg->size);
-        u64 curOffset;
-        curOffset = 0;
+        // The parameter cursor already advances over every command payload.
+        const u8 *end = reinterpret_cast<const u8 *>(cmdBlockPtr) + msg->size;
         u8 numParams;
         u8 *paramPtr;
         u8 paramSize;
         u8 paramSigned;
-        while (curOffset < msg->size) {
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_G3_STATS)
+        // Recording needs per-op dependency tracking. Keep sampled lists
+        // on the normal path as well so profiling still sees each command.
+        bool titleBlocks = ssTitleRendering && !rec;
+#ifdef PSP_NATIVE_G3_HWPROF
+        titleBlocks &= !opS;
+#endif
+#endif
+        while (reinterpret_cast<const u8 *>(cmdBlockPtr) < end) {
             paramPtr = reinterpret_cast<u8 *>(cmdBlockPtr) + 4;
-            curOffset += 4;
-            for (int i = 0; i < 4; i++) {
-#ifdef OPT_OPTABLE
-                {
-                    const G3OpInfo &oi = g3OpInfo[cmdBlockPtr->ops[i]];
-                    tempMsg.type = (draw_command_type_t)oi.type;
-                    G3STAT_LIST(tempMsg.type);
-                    if (!oi.pure)
-                        pure = false;
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_G3_STATS)
+            if (titleBlocks && end - paramPtr >= 16) {
+                u32 ops;
+                memcpy(&ops, cmdBlockPtr, sizeof ops);
+                if (SubmitTitleBlock(ops, reinterpret_cast<const u32 *>(paramPtr))) {
+                    g3ProfCalls += 5 + (cmdBlockPtr->ops[0] == G3OP_VTX_DIFF);
+                    cmdBlockPtr = reinterpret_cast<G3SIM_CommandBlock_t *>(paramPtr + 16);
+                    continue;
                 }
-                if (0)
-                    ;
+            }
+#endif
+            int i = 0;
+#if defined(PSPOKE_SOULSILVER) && !defined(PSP_NATIVE_G3_STATS) && !defined(PSP_NATIVE_DECODE_ORACLE)
+            // Bone changes break up the repeating cycle. Consume its common
+            // prefix directly, then resume normal decoding at the first
+            // unfamiliar opcode with the same parameter cursor.
+            if (titleBlocks) {
+                for (; i < 4; ++i) {
+                    switch (cmdBlockPtr->ops[i]) {
+                    case G3OP_NOP:
+                        continue;
+                    case G3OP_MTX_RESTORE:
+                        pure = false;
+                        G3SIM_MtxRestore(*paramPtr);
+                        break;
+                    case G3OP_MTX_SCALE:
+                        pure = false;
+                        G3SIM_MtxScale(reinterpret_cast<fx32 *>(paramPtr));
+                        paramPtr += 8;
+                        break;
+                    case G3OP_NORMAL:
+                        G3SIM_Normal(*reinterpret_cast<u32 *>(paramPtr));
+                        break;
+                    case G3OP_TEXCOORD:
+                        G3SIM_TexCoord(*reinterpret_cast<u32 *>(paramPtr));
+                        break;
+                    case G3OP_VTX_DIFF:
+                        SubmitDeltaVertex(*reinterpret_cast<u32 *>(paramPtr));
+                        ++g3ProfCalls;
+                        break;
+                    case G3OP_BEGIN:
+                        G3SIM_Begin(static_cast<GXBegin>(*paramPtr));
+                        break;
+                    default:
+                        goto decodeRemaining;
+                    }
+                    paramPtr += 4;
+                    ++g3ProfCalls;
+                }
+            }
+        decodeRemaining:
+#endif
+            for (; i < 4; i++) {
+#ifdef OPT_PRESCAN
+                // Reuse the opcode table already built for geometry eligibility.
+                const G3OpInfo &op = g3OpInfo[cmdBlockPtr->ops[i]];
+                tempMsg.type = (draw_command_type_t)op.type;
+                const bool pureOp = op.pure;
 #else
                 tempMsg.type = DecodeG3Op(cmdBlockPtr->ops[i]);
-                G3STAT_LIST(tempMsg.type);
-                if (!((kPureOps >> (tempMsg.type & 63)) & 1) || tempMsg.type >= 64)
-                    pure = false;
+                const bool pureOp = tempMsg.type < 64 && ((kPureOps >> tempMsg.type) & 1);
 #endif
-                else
+                G3STAT_LIST(tempMsg.type);
+                // Only a list being recorded will consume entry dependencies.
+                if (!pureOp)
+                    pure = false;
+                else if (rec)
                     switch (tempMsg.type) {
                     case DRAW_CMD_G3_TEXCOORD:
                         seen |= 1;
@@ -966,10 +1139,22 @@ record_anyway:
                 // Avoid widening to u64 and copying the entire matrix-sized message.
                 switch (tempMsg.type) {
                 case DRAW_CMD_G3_NORMAL:
-                case DRAW_CMD_G3_COLOR:
+                    G3OP_RUN(G3SIM_Normal(*(u32 *)paramPtr));
+                    paramPtr += 4;
+                    g3ProfCalls++;
+                    continue;
                 case DRAW_CMD_G3_TEXCOORD:
-                case DRAW_CMD_G3_VTX10:
+                    G3OP_RUN(G3SIM_TexCoord(*(u32 *)paramPtr));
+                    paramPtr += 4;
+                    g3ProfCalls++;
+                    continue;
                 case DRAW_CMD_G3_VTXDIFF:
+                    G3OP_RUN(SubmitDeltaVertex(*(u32 *)paramPtr));
+                    paramPtr += 4;
+                    g3ProfCalls += 2;
+                    continue;
+                case DRAW_CMD_G3_COLOR:
+                case DRAW_CMD_G3_VTX10:
                 case DRAW_CMD_G3_POLYGONATTR:
                 case DRAW_CMD_G3_TEXIMAGEPARAM:
                 case DRAW_CMD_G3_TEXPLTTBASE:
@@ -979,17 +1164,22 @@ record_anyway:
                 case DRAW_CMD_G3_SPEC_EMI:
                     tempMsg.data.numU32 = *(u32 *)paramPtr;
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
                 case DRAW_CMD_G3_VTX16:
+                    prevXYZ.x = ((s16 *)paramPtr)[0];
+                    prevXYZ.y = ((s16 *)paramPtr)[1];
+                    prevXYZ.z = ((s16 *)paramPtr)[2];
+                    G3OP_RUN(G3SIM_VtxAssemble(prevXYZ.x, prevXYZ.y, prevXYZ.z));
+                    paramPtr += 8;
+                    g3ProfCalls++;
+                    continue;
                 case DRAW_CMD_G3_VTX:
                     tempMsg.data.xyz.x = ((s16 *)paramPtr)[0];
                     tempMsg.data.xyz.y = ((s16 *)paramPtr)[1];
                     tempMsg.data.xyz.z = ((s16 *)paramPtr)[2];
                     paramPtr += 8;
-                    curOffset += 8;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -999,7 +1189,6 @@ record_anyway:
                     tempMsg.data.xyz.z = prevXYZ.z;
                     tempMsg.type = DRAW_CMD_G3_VTX16;
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls += 2;
                     continue;
@@ -1009,7 +1198,6 @@ record_anyway:
                     tempMsg.data.xyz.y = prevXYZ.y;
                     tempMsg.type = DRAW_CMD_G3_VTX16;
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls += 2;
                     continue;
@@ -1019,7 +1207,6 @@ record_anyway:
                     tempMsg.data.xyz.x = prevXYZ.x;
                     tempMsg.type = DRAW_CMD_G3_VTX16;
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls += 2;
                     continue;
@@ -1037,13 +1224,11 @@ record_anyway:
 #endif
                 case DRAW_CMD_G3_MTXMODE:
                 case DRAW_CMD_G3_STOREMTX:
-                case DRAW_CMD_G3_RESTOREMTX:
                 case DRAW_CMD_G3_BEGIN: {
                     ORACLE_PRE tempMsg.data.numU8 = *(u8 *)paramPtr;
                     ORACLE_POST(4, 1)
                 }
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1052,7 +1237,6 @@ record_anyway:
                     ORACLE_POST(4, 1)
                 }
                     paramPtr += 4;
-                    curOffset += 4;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1069,16 +1253,26 @@ record_anyway:
                     ORACLE_PRE ORACLE_POST(4, 0)
                 }
                     paramPtr += 4;
-                    curOffset += 4;
+                    g3ProfCalls++;
+                    continue;
+                // Animated strips restore and scale a bone between vertices.
+                // The list is word-aligned and the scale handler reads three
+                // consecutive fx32 values without modifying the payload.
+                case DRAW_CMD_G3_RESTOREMTX:
+                    G3OP_RUN(G3SIM_MtxRestore(*paramPtr));
+                    paramPtr += 4;
                     g3ProfCalls++;
                     continue;
                 case DRAW_CMD_G3_SCALE:
+                    G3OP_RUN(G3SIM_MtxScale(reinterpret_cast<fx32 *>(paramPtr)));
+                    paramPtr += 12;
+                    g3ProfCalls++;
+                    continue;
                 case DRAW_CMD_G3_TRANSLATE: {
                     ORACLE_PRE memcpy(tempMsg.data.scale, paramPtr, 12);
                     ORACLE_POST(12, 12)
                 }
                     paramPtr += 12;
-                    curOffset += 12;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1087,7 +1281,6 @@ record_anyway:
                     ORACLE_POST(36, 36)
                 }
                     paramPtr += 36;
-                    curOffset += 36;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1097,7 +1290,6 @@ record_anyway:
                     ORACLE_POST(48, 48)
                 }
                     paramPtr += 48;
-                    curOffset += 48;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1107,7 +1299,6 @@ record_anyway:
                     ORACLE_POST(64, 64)
                 }
                     paramPtr += 64;
-                    curOffset += 64;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1116,7 +1307,6 @@ record_anyway:
                     ORACLE_POST(12, 12)
                 }
                     paramPtr += 12;
-                    curOffset += 12;
                     G3OP_RUN(SIM_HandleG3CommandImpl(&tempMsg));
                     g3ProfCalls++;
                     continue;
@@ -1163,7 +1353,6 @@ record_anyway:
                         break;
                     }
                     paramPtr += paramSize;
-                    curOffset += paramSize;
                 }
 
                 ConvertMsgParams(&tempMsg);

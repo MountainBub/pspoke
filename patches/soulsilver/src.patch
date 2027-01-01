@@ -586,6 +586,15 @@ diff -ruN a/src/overlay_01_02203E40.c b/src/overlay_01_02203E40.c
  }
  
  static void ov01_02203F6C(void *work, UnkOv01_02203E40_Work *a1) {
+@@ -155,5 +156,8 @@
+     scale.y = (fx32)(4096.0f * a1->data.obj->unk64);
+     scale.z = (fx32)(4096.0f * a1->data.obj->unk64);
+     sub_02068DB8(work, &translation);
++    extern void SSCaveMask(int active);
++    SSCaveMask(1);
+     GF3dRender_DrawModel(&a1->data.obj->unk4, &translation, &rotation, &scale);
++    SSCaveMask(0);
+ }
 diff -ruN a/src/overlay_02_02248728.c b/src/overlay_02_02248728.c
 --- a/src/overlay_02_02248728.c	2026-09-14 18:29:01
 +++ b/src/overlay_02_02248728.c	2026-09-13 22:51:13
@@ -4711,4 +4720,158 @@ diff -ruN a/src/battle/battle_command.c b/src/battle/battle_command.c
 +    RequestSwap3DBuffers(GX_SORTMODE_AUTO, GX_BUFFERMODE_Z);
      TitleScreenAnim_RunTopScreenGlow(animData);
      return ret;
+ }
+--- a/src/overlay_01_021F6830.c
++++ b/src/overlay_01_021F6830.c
+@@ -52,6 +52,11 @@
+     SUBAPP_STATE_EXIT,
+     SUBAPP_STATE_REINIT,
+     SUBAPP_STATE_WAIT_FADE_IN,
++};
++
++enum {
++    SUBAPP_FIELD_HUD = 0,
++    SUBAPP_FIELD_MENU = 3,
+ };
+ 
+ typedef struct SubAppTaskData {
+@@ -238,8 +243,25 @@
+     }
+ }
+ 
++extern void FullDexFieldChoice(void);
++
+ static void ov01_021F69C0(SysTask *task, void *taskData) {
+     SubAppTaskData *data = taskData;
++
++    // Other touch sub-apps (such as the shop and Mom's bank) own the lower
++    // screen until teardown. The field menu also has a blank dialogue mode.
++    if (data->state != SUBAPP_STATE_INIT && data->state != SUBAPP_STATE_EXIT &&
++        data->state != SUBAPP_STATE_REINIT && data->appIdx != SUBAPP_FIELD_HUD) {
++        if (data->appIdx != SUBAPP_FIELD_MENU) {
++            FullDexFieldChoice();
++        } else {
++            const MenuSubAppData *menu = SysTask_GetData(data->appTask);
++            // Overlay 27 uses states 3–5 for Yes/No and 7–11 for lists.
++            // Field shutdown can release the menu before the dispatcher stops.
++            if (menu && ((menu->unk0 >= 3 && menu->unk0 <= 5) || (menu->unk0 >= 7 && menu->unk0 <= 11)))
++                FullDexFieldChoice();
++        }
++    }
+ 
+     switch (data->state) {
+     case SUBAPP_STATE_INIT:
+diff -ruN a/src/battle/battle_022378C0.c b/src/battle/battle_022378C0.c
+--- a/src/battle/battle_022378C0.c
++++ b/src/battle/battle_022378C0.c
+@@ -108,6 +108,10 @@
+         HandleLoadOverlay(FS_OVERLAY_ID(OVY_6), OVY_LOAD_ASYNC);
+         HandleLoadOverlay(FS_OVERLAY_ID(OVY_7), OVY_LOAD_ASYNC);
+         ov12_02237F18(man);
++        {
++            extern void FullDexBattleIntro(void);
++            FullDexBattleIntro();
++        }
+         *state = BSTATE_BATTLE_MAIN;
+         break;
+     case BSTATE_BATTLE_MAIN:
+diff -ruN a/src/unk_020551B8.c b/src/unk_020551B8.c
+--- a/src/unk_020551B8.c
++++ b/src/unk_020551B8.c
+@@ -23,4 +23,6 @@
+     UnkStruct_020551B8 *env = TaskManager_GetEnvironment(taskMan);
+ 
++    extern void FullDexEncounterFrame(void);
++    FullDexEncounterFrame();
+     switch (env->state) {
+     case 0:
+diff -ruN a/src/sprite.c b/src/sprite.c
+--- a/src/sprite.c
++++ b/src/sprite.c
+@@ -96,6 +96,12 @@
+     return TRUE;
+ }
+
++static SpriteList *sWeatherSprites;
++
++void SSSetWeatherSpriteList(SpriteList *list) {
++    sWeatherSprites = list;
++}
++
+ void SpriteList_RenderAndAnimateSprites(SpriteList *spriteList) {
+     GF_ASSERT(spriteList != NULL);
+
+@@ -103,12 +109,21 @@
+         return;
+     }
+
++    extern void FullDexWeatherSprites(int active);
++    extern void FullDexWeatherAnchor(int x);
++    const BOOL weather = spriteList == sWeatherSprites;
++    if (weather)
++        FullDexWeatherSprites(1);
+     Sprite *sprite = spriteList->dummy.next;
+     while (sprite != &spriteList->dummy) {
++        if (weather)
++            FullDexWeatherAnchor(sprite->matrix.x >> FX32_SHIFT);
+         sRenderFuncs[sprite->drawFlag](spriteList, sprite);
+         sAnimFuncs[sprite->animActive](sprite);
+         sprite = sprite->next;
+     }
++    if (weather)
++        FullDexWeatherSprites(0);
+ }
+
+ static void SpriteList_Init(SpriteList *spriteList) {
+diff -ruN a/src/unk_0200B150.c b/src/unk_0200B150.c
+--- a/src/unk_0200B150.c
++++ b/src/unk_0200B150.c
+@@ -103,13 +103,17 @@
+
+ void OamManager_ApplyAndResetBuffers(void) {
+     if (sOamManager != NULL) {
++        extern void FullDexWeatherTransfer(void);
+         NNS_G2dApplyAndResetOamManagerBuffer(sOamManager->mainOamManager);
++        FullDexWeatherTransfer();
+         NNS_G2dApplyAndResetOamManagerBuffer(sOamManager->subOamManager);
+     }
+ }
+
+ void OamManager_Free(void) {
+     GF_ASSERT(sOamManager != NULL);
++    extern void FullDexWeatherClear(void);
++    FullDexWeatherClear();
+     thunk_ClearMainOAM(sOamManager->heapID);
+     thunk_ClearSubOAM(sOamManager->heapID);
+     Heap_Free(sOamManager);
+@@ -134,7 +138,15 @@
+ }
+
+ static BOOL sub_0200B2F0(const GXOamAttr *oam, u16 affineIndex, BOOL doubleAffine) {
++    // The local SDK stub stores the NNS manager as bytes. The main-screen
++    // managedAttrArea.currentIdx is the next OAM slot before insertion.
++    u16 index;
++    __builtin_memcpy(&index, sOamManager->mainOamManager + 8, sizeof(index));
+     BOOL result = NNS_G2dEntryOamManagerOamWithAffineIdx(sOamManager->mainOamManager, oam, affineIndex);
++    if (result) {
++        extern void FullDexWeatherObject(unsigned index);
++        FullDexWeatherObject(index);
++    }
+     GF_ASSERT(result);
+     return result;
+ }
+diff -ruN a/src/unk_0202068C.c b/src/unk_0202068C.c
+--- a/src/unk_0202068C.c
++++ b/src/unk_0202068C.c
+@@ -50,6 +50,10 @@
+     entry->palVram = palVram;
+     entry->lastCell = 0xFF;
+     entry->lastPalette = 0xFF;
+-    sub_02020780(entry, (frame << 4) >> 16);
++    // The field sprite resets its frame just after registration. A reused
++    // slot can still hold an index outside the new texture and palette tables.
++    // Start the first upload at frame zero, matching the reset that follows.
++    (void)frame;
++    sub_02020780(entry, 0);
+     return entry;
  }

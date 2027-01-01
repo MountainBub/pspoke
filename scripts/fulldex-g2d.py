@@ -40,17 +40,18 @@ def safe_loop(source):
     if (index >= seq->numFrames)""")
 
 
-def build(tree):
+def build(tree, *, loaders_only=False):
     config = tree / 'native-sdk-probe/compile.py'
     ns = {'__file__': str(config)}
     exec(config.read_text().split('entries=[]')[0], ns)
     folder = tree / 'native-probe/libntrsystem/libraries/g2d/src/load'
     out = tree / 'native-audio-app'
-    controller = folder.parent / 'g2d_Animation.c'
-    generated = out / 'fulldex_Animation.c'
-    generated.write_text(safe_loop(controller.read_text()))
-    subprocess.run(['psp-gcc', *ns['flags'], '-I', str(controller.parent), '-c', str(generated),
-                    '-o', str(generated.with_suffix('.o'))], cwd=controller.parent, check=True)
+    if not loaders_only:
+        controller = folder.parent / 'g2d_Animation.c'
+        generated = out / 'fulldex_Animation.c'
+        generated.write_text(safe_loop(controller.read_text()))
+        subprocess.run(['psp-gcc', *ns['flags'], '-I', str(controller.parent), '-c', str(generated),
+                        '-o', str(generated.with_suffix('.o'))], cwd=controller.parent, check=True)
     for kind, table, limit in [
         ('NAN', 's_allocatedAnimBanksTbl', 'NAN_ALLOCATED_ANIM_BANKS_MAX'),
         ('NOB', 's_allocatedCellBanksTbl', 'NOB_ALLOCATED_CELL_BANKS_MAX'),
@@ -64,4 +65,4 @@ def build(tree):
 
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]).resolve())
+    build(Path(sys.argv[1]).resolve(), loaders_only='--loaders-only' in sys.argv[2:])

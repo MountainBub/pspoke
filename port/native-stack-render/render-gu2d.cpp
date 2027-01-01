@@ -234,6 +234,11 @@ int sceneWidth = 256; // visible columns, independent of the aligned EDRAM strid
 bool battleWide3D;
 static bool BattleSpriteScene();
 #include "weather-sprites.h"
+#ifdef PSPOKE_SOULSILVER
+static bool keepPausedField;
+#else
+static constexpr bool keepPausedField = false;
+#endif
 static WeatherSprites::Registry weatherSprites;
 static WeatherSprites::Background weatherBackground;
 extern "C" void FullDexWeatherBackgroundBegin(const void *effect, unsigned resource) {
@@ -682,17 +687,21 @@ static bool AffineSupported(const GPU2D::Unit &u, int bg) {
 #include "../soulsilver-native-assets/renderer/native_window_rows.h"
 extern "C" int SSNativeCaptureWindowRows(SSNativeWindowRow rows[2][192]);
 static SSNativeWindowRow windowRows[2][192];
-static bool rowWindows;
+// The bottom menu can animate its window while the battlefield has none.
+static unsigned rowWindows;
 #else
-static constexpr bool rowWindows = false;
+static constexpr unsigned rowWindows = 0;
 #endif
+static bool HasRowWindows(const GPU2D::Unit &u) {
+    return (rowWindows & (1u << u.Num)) != 0;
+}
 static bool EngineSupported(const GPU2D::Unit &u, bool vramCapture = false) {
     u32 d = u.DispCnt;
     if (!vramCapture && ((d >> 16) & 3) != 1)
         return false; // only normal graphics display mode
     // A DS window ending at X=0 wraps exactly at the right edge. The
     // battle panel slides in this way and fits a single GE stencil rect.
-    for (int w = 0; !rowWindows && w < 2; ++w)
+    for (int w = 0; !HasRowWindows(u) && w < 2; ++w)
         if (d & (0x2000u << w)) {
             const auto *c = w ? u.Win1Coords : u.Win0Coords;
             if ((c[0] > c[1] && c[1] != 0) || c[2] > c[3])
@@ -1470,7 +1479,7 @@ static bool BattleSpriteScene() {
 #endif
 static void SetupWindows(GPU2D::Unit &u) {
 #ifdef PSPOKE_SOULSILVER
-    if (rowWindows) {
+    if (HasRowWindows(u)) {
         SetupRowWindows(u);
         return;
     }
@@ -1593,7 +1602,7 @@ static bool DrawLeaderBar(GPU2D::Unit &u, bool blend) {
 }
 #endif
 static void LayerStencil(GPU2D::Unit &u, int layer) {
-    if (rowWindows) {
+    if (winActive && HasRowWindows(u)) {
         sceGuEnable(GU_STENCIL_TEST);
         sceGuStencilFunc(GU_NOTEQUAL, 0, 1u << layer);
         return;
@@ -1855,7 +1864,14 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
                     Lighting::dexFade(u.BlendCnt);
 #endif
 #ifdef PSPOKE_FULLDEX
-    if (mapReveal || hm) {
+#ifdef PSPOKE_SOULSILVER
+    const bool fieldWipe = !e && fieldWide3D && FullDexFieldActive() && !mode && !FullDex::sliceHeight &&
+                           (u.DispCnt & 0x108) == 0x108 && (u.BlendCnt & 0x80) == 0 &&
+                           (reg16(0x304) & 0x8000) && PrepareFieldWipe(u);
+#else
+    constexpr bool fieldWipe = false;
+#endif
+    if (mapReveal || hm || fieldWipe) {
         winActive = false;
         sceGuPixelMask(0xff000000);
     } else
@@ -1866,6 +1882,15 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
     u32 first = u.BlendCnt & 0x3F;
     bool blend1 = bmode == 1;
 #ifdef PSPOKE_FULLDEX
+    // Draw weather once on the freshly rendered map when opening the menu.
+    // Later frames already contain both the particles and the BG2 weather.
+    const bool retainedField = !e && keepPausedField && FullDexFieldActive();
+    // HGSS eclipse and fog layers can precede BG0 in the priority walk.
+    // Decide whether the field can be split before visiting any of its layers.
+    const bool splitField = (!FullDex::sliceHeight || FullDex::sliceHeight == 96) && FullDexFieldActive() &&
+                            !battleWide3D && !mode && !winActive && (fieldWipe || !HasRowWindows(u)) &&
+                            (bmode < 2 || (FullDex::gymBanner() && bmode == 3 && first == 0x21)) &&
+                            (reg16(0x304) & 0x8000);
     // The trade background is full strength plus a fraction of BG3.
     // Add the lit rings over BG2 so transparent gaps in BG3 never
     // mix the backdrop into the scene. Black entries contribute zero.
@@ -1902,10 +1927,13 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
             // completed world before scaling, keeping menus on their own plane.
             // The area filter reuses depth memory, so a deferred mask there
             // would sample the horizontal scale pass as a second, shifted world.
-            const bool fieldBG2 = !e && bg == 2 && FullDexFieldActive() && FullDex::world &&
+            const bool fieldBG2 = !e && bg == 2 && (d & 0x108) == 0x108 && splitField &&
                                   !FullDex::gymBanner() && IsTextBG(d, bg);
-            if (fieldBG2 && !weatherBackground.aperture() &&
+            const bool aperture = weatherBackground.aperture();
+            if (fieldBG2 && !aperture &&
                 (weatherBackground.tiled() || u.BlendCnt == 0x2144)) {
+                if (retainedField)
+                    continue;
                 sceGuDrawBufferList(GU_PSM_8888, (void *)VRAM_3D, sceneStride);
                 sceGuScissor(0, 0, sceneWidth, 192);
                 sceGuDisable(GU_STENCIL_TEST);
@@ -1917,7 +1945,7 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
                 continue;
             }
             // Flash is screen-relative. Keep the circular aperture centred.
-            if (fieldBG2 && u.BlendCnt == 0 && u.BGCnt[2] == 0x0115 && (u.BGCnt[0] & 3) == 2 &&
+            if (fieldBG2 && u.BlendCnt == 0 && (aperture || (u.BGCnt[2] == 0x0115 && (u.BGCnt[0] & 3) == 2)) &&
                 (u.BGCnt[3] & 3) == 0) {
                 constexpr unsigned base = FullDex::fieldOverlay;
                 FullDex::flashMask = (u8 *)sceGeEdramGetAddr() + base;
@@ -1977,11 +2005,11 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
                 // On a normal field frame the world is opaque behind the menu layers.
                 // Start a transparent foreground here. Preserve the normal compositor
                 // for windows, display captures and manual screen layouts.
-                if ((!FullDex::sliceHeight || FullDex::sliceHeight == 96) && FullDexFieldActive() &&
-                    !battleWide3D && !mode && !winActive && !rowWindows &&
-                    (bmode < 2 || (FullDex::gymBanner() && bmode == 3 && first == 0x21)) &&
-                    (reg16(0x304) & 0x8000)) {
+                if (splitField) {
                     FullDex::world = (u8 *)sceGeEdramGetAddr() + VRAM_3D;
+#ifdef PSPOKE_SOULSILVER
+                    fieldWipeActive = fieldWipe;
+#endif
                     sceGuClearStencil(0);
                     sceGuClear(GU_STENCIL_BUFFER_BIT);
                 } else
@@ -2035,7 +2063,7 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
         // field scaler then covers the whole display without touching the UI.
         const bool wideWeather = !e && fieldWide3D && FullDexFieldActive() && FullDex::world &&
                                  !FullDex::gymBanner() && weatherSprites.any();
-        if (wideWeather) {
+        if (wideWeather && !retainedField) {
             sceGuDrawBufferList(GU_PSM_8888, (void *)VRAM_3D, sceneStride);
             sceGuScissor(0, 0, sceneWidth, 192);
             sceGuDisable(GU_STENCIL_TEST);
@@ -2053,7 +2081,8 @@ static void RenderEngineGE(GPU2D::Unit &u, bool splitHud = false) {
             leaderWrites = &writes;
 #endif
 #ifdef PSPOKE_FULLDEX
-        DrawSprites(u, prio, true, false, 0, 256, wideWeather ? WeatherPass::Exclude : WeatherPass::All);
+        DrawSprites(u, prio, true, false, 0, 256,
+                    wideWeather || retainedField ? WeatherPass::Exclude : WeatherPass::All);
 #else
         DrawSprites(u, prio, true, false);
 #endif
@@ -2296,12 +2325,33 @@ extern "C" int PSPNativeRenderInit() {
     printf("[GU2D] GE 2D compositor active\n");
     return 0;
 }
+static void ClearWorld() {
+    sceGuClearColor(0);
+    sceGuClearDepth(65535);
+    sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT | GU_STENCIL_BUFFER_BIT);
+}
 #ifdef PSPOKE_FULLDEX
 // The leader intro locks the camera. Keep the completed field in its
 // existing colour buffer while the independent BG and OBJ layers move.
 static unsigned leaderWorldFrame = ~0u;
 static int leaderWidth;
 static bool keepLeaderWorld;
+#ifdef PSPOKE_SOULSILVER
+// The X menu pauses map objects. Retain the 3D target only, so both
+// 2D engines continue to animate the menu and respond to input.
+static unsigned pausedFieldFrame = ~0u;
+extern "C" int FullDexKeepPausedField(int wide) {
+    if (!keepPausedField)
+        return 0;
+    if (wide && FullDex::menuFrame == frames && FullDexFieldActive() && !mode)
+        return 1;
+
+    // The game can close the menu after RenderBegin reserved the old field.
+    keepPausedField = false;
+    ClearWorld();
+    return 0;
+}
+#endif
 // Record frame spacing without writing to the Memory Stick during the intro.
 static unsigned leaderStart, leaderWait, leaderDraw, leaderPresent;
 static unsigned leaderGame, leaderAudio, leaderSamples;
@@ -2426,13 +2476,15 @@ extern "C" int PSPNativeRenderBegin() {
     keepLeaderWorld = fieldWide3D && !mode && leaderWidth == sceneWidth && leaderWorldFrame == frames - 1 &&
                       FullDex::gymFrame == frames - 1 && FullDex::gymState >= 5 && FullDex::gymState < 15;
     FullDex::reuseGymWorld = keepLeaderWorld;
-    if (!keepLeaderWorld)
+    bool retainWorld = keepLeaderWorld;
+#ifdef PSPOKE_SOULSILVER
+    keepPausedField = frames && pausedFieldFrame + 1 == frames && fieldWide3D && !mode &&
+                      leaderWidth == sceneWidth && !(reg32(0x64) & 0x80000000u);
+    retainWorld |= keepPausedField;
 #endif
-    {
-        sceGuClearColor(0);
-        sceGuClearDepth(65535);
-        sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT | GU_STENCIL_BUFFER_BIT);
-    }
+    if (!retainWorld)
+#endif
+        ClearWorld();
     G3SIM_DrawCleanUp();
     return 0;
 }
@@ -2749,7 +2801,7 @@ static int Present(bool waitForVblank) {
     const int snapshot = SSNativeCaptureWindowRows(windowRows);
     if (snapshot < 0)
         return -3;
-    rowWindows = snapshot != 0;
+    rowWindows = snapshot;
     // Only the VRAM-C feedback display consumes this blend. Single-shot
     // captures on the normal display keep the existing SoulSilver path.
     const u32 requested = reg32(0x64);
@@ -2917,6 +2969,9 @@ static int Present(bool waitForVblank) {
     FullDex::levelCard = nullptr;
     FullDex::hud = nullptr;
     FullDex::world = nullptr;
+#ifdef PSPOKE_SOULSILVER
+    fieldWipeActive = false;
+#endif
     FullDex::sides = nullptr;
     FullDex::arenaImage = nullptr;
     separateHud =
@@ -2948,6 +3003,27 @@ static int Present(bool waitForVblank) {
         RenderEngineGE(engineA, separateHud);
 #ifdef PSPOKE_FULLDEX
     leaderWorldFrame = FullDex::banner && FullDex::world && fieldWide3D && !capture ? frames : ~0u;
+#ifdef PSPOKE_SOULSILVER
+    const bool paused = FullDex::menuFrame == frames && FullDex::world && fieldWide3D && !mode &&
+                        !(requested & 0x80000000u) && !FullDex::banner && !FullDex::hmSprites;
+    pausedFieldFrame = paused ? frames : ~0u;
+    FullDex::reuseMenuWorld = paused && keepPausedField;
+#ifdef PSP_NATIVE_DEV
+    // The 600-frame PERF window can mix menu time with map loads.
+    static unsigned menuStart, menuSamples, reused;
+    if (paused) {
+        if (!menuSamples)
+            menuStart = sceKernelGetSystemTimeLow();
+        ++menuSamples;
+        reused += keepPausedField;
+    } else if (menuSamples) {
+        unsigned elapsed = sceKernelGetSystemTimeLow() - menuStart;
+        PSPNativeMemLog("[SS-PAUSE] frames=%u reused=%u fps=%.2f", menuSamples, reused,
+                        elapsed ? menuSamples * 1000000.0 / elapsed : 0.0);
+        menuSamples = reused = 0;
+    }
+#endif
+#endif
     leaderWidth = sceneWidth;
     if (!FullDex::levelCard)
 #endif
@@ -3052,7 +3128,11 @@ static int Present(bool waitForVblank) {
     const bool swap = namingActive ? !(power & 0x8000) : mode != 0;
     const bool integer = displayMode == 2;
     const int bigFilter = (displayMode == 1 || displayMode == 4) ? GU_LINEAR : GU_NEAREST;
+    bool pairedOverlay = false;
 #ifdef PSPOKE_FULLDEX
+    // Keep the stylus on the right screen of paired overlays.
+    pairedOverlay = single && FullDex::stamp == frames &&
+                    (FullDex::scene == FullDex::FieldChoice || FullDex::scene == FullDex::Gear);
     const bool guide = namingActive && single && !integer && displayMode != 3;
     if (guide) {
         // Immutable after construction so the asynchronous GE can finish
@@ -3084,8 +3164,8 @@ static int Present(bool waitForVblank) {
                                                                               0, 0, 480, 272);
         FullDex::banner = nullptr;
         DrawBrightness((engineA.MasterBrightness >> 14) & 3, engineA.MasterBrightness & 31, 480, 272);
-    } else if (FullDex::bootPair) {
-        // POWCNT1 can swap the two engines during the opening.
+    } else if (FullDex::bootPair || pairedOverlay) {
+        // POWCNT1 selects which engine supplies the physical top screen.
         const unsigned top = (power & 0x8000) ? 0 : 1;
         FullDex::Canvas{texsrc[top], texsrc[1 - top], GU_LINEAR}.drawPair();
     } else if (single && !mode && !integer && !namingActive) {
@@ -3095,6 +3175,10 @@ static int Present(bool waitForVblank) {
         FullDex::Canvas{texsrc[top], texsrc[1 - top], bigFilter, displayMode == 3,
                         (unsigned)units[top]->MasterBrightness}
             .draw();
+#ifdef PSPOKE_SOULSILVER
+        if (fieldWipeActive)
+            DrawFieldWipe();
+#endif
         // Apply only the brightness requested by the game, including the grass flash.
         if (ge[0] && separateHud && FullDex::scene == FullDex::Arena && (engineA.BlendCnt & 63) &&
             (engineA.BlendCnt & 128))
@@ -3125,7 +3209,8 @@ static int Present(bool waitForVblank) {
             short x, y, z;
         };
         C *c = (C *)PSPNativeGUGetMemory(4 * sizeof(C));
-        short cx = bigX + (x * bigW) / 256, cy = bigY + (y * bigH) / 192;
+        const short cx = pairedOverlay ? 240 + x * 240 / 256 : bigX + x * bigW / 256;
+        const short cy = pairedOverlay ? 46 + y * 180 / 192 : bigY + y * bigH / 192;
         u32 col = down ? 0xff00ffff : 0xffffffff;
         c[0] = {col, short(cx - 3), cy, 0};
         c[1] = {col, short(cx + 3), cy, 0};

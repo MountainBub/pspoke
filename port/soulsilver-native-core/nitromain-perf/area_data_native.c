@@ -2,12 +2,12 @@
 #include <nitro.h>
 #include <nnsys.h>
 #pragma pack(push,4)
-#include "field/area_data.h"
+#include "ss_area_load.h"
 #include "heap.h"
 #include <stddef.h>
 #include <stdio.h>
 typedef struct SSAreaHeader {u16 props,textures,animated;u8 resourceKind,lighting;} SSAreaHeader;
-typedef struct SSAreaLoad {u32 bank,zero;NARC *models;u16 count,pad;} SSAreaLoad;
+typedef struct SSAreaLoad {u32 bank,zero;NARC *models;u16 count,cursor;} SSAreaLoad;
 struct AreaDataManager {
  u32 reserved;
  NNSG3dResFileHeader *modelFiles[550];
@@ -26,7 +26,7 @@ _Static_assert(offsetof(struct AreaDataManager,animations)==0x8c0,"SS area anima
 AreaDataManager *AreaDataManager_Alloc(u8 bank){
  AreaDataManager *a=Heap_Alloc(HEAP_ID_FIELD1,sizeof(*a));
  a->load=Heap_AllocAtEnd(HEAP_ID_FIELD1,sizeof(*a->load));
- a->load->bank=bank;a->load->zero=0;
+ a->load->bank=bank;a->load->zero=0;a->load->cursor=0;
  ReadWholeNarcMemberByIdPair(&a->area,42,bank);
  a->animations=NARC_New(a->area.resourceKind?107:108,HEAP_ID_FIELD1);
  a->load->models=NARC_New(a->area.resourceKind?40:148,HEAP_ID_FIELD1);
@@ -51,31 +51,57 @@ extern const char ssdata_overlay_01_021FB878_ov01_02209A88[],ssdata_overlay_01_0
 _Static_assert(sizeof(MapPropAnimListFile)==24,"SS model animation descriptor");
 static void StripTexture(void *file,NNSG3dResTex *tex){Heap_Realloc(file,(u32)((u8 *)tex+tex->texInfo.ofsTex-(u8 *)file));}
 static NNSG3dResMdl *FirstModel(NNSG3dResFileHeader *file){NNSG3dResMdlSet *set=NNS_G3dGetMdlSet(file);return set&&set->dict.numEntry?NNS_G3dGetMdlByIdx(set,0):NULL;}
-void AreaDataManager_Load(AreaDataManager *a,void *unkC0,MapPropAnimationManager *anim,void *unkCC,void *unk104){
- SSAreaLoad *load=a->load;
- a->modelIDs=AllocAndReadWholeNarcMemberByIdPair(43,a->area.props,HEAP_ID_FIELD1);
- load->count=a->modelIDs[0];if(load->count>=550)GF_AssertFail();
- a->mapTextureFile=AllocAndReadWholeNarcMemberByIdPair(44,a->area.textures,HEAP_ID_FIELD1);
- a->propTextureFile=AllocAndReadWholeNarcMemberByIdPair(70,a->area.props,HEAP_ID_FIELD1);
- a->mapTexture=NNS_G3dGetTex(a->mapTextureFile);
- a->propTexture=load->count?NNS_G3dGetTex(a->propTextureFile):NULL;
- if(!GF3dRender_AllocAndLoadTexResources(a->mapTexture))GF_AssertFail();
- StripTexture(a->mapTextureFile,a->mapTexture);
- if(a->propTexture){if(!GF3dRender_AllocAndLoadTexResources(a->propTexture))GF_AssertFail();StripTexture(a->propTextureFile,a->propTexture);}
- if(a->area.animated!=0xffff)ov01_0220463C(unkCC,a->area.animated);
- for(int i=0;i<550;i++)a->modelFiles[i]=NULL;
- a->materialShape=NULL;
- int fileCount=MapPropAnimationManager_GetAnimListNARCFileCount(anim);
- for(int i=0;i<load->count;i++){
-  int id=a->modelIDs[i+1];if(id>=550||a->modelFiles[id])GF_AssertFail();
-  a->modelFiles[id]=NARC_AllocAndReadWholeMember(load->models,id,HEAP_ID_FIELD1);
-  MapPropAnimListFile desc;NARC_ReadWholeMember(a->animations,id,&desc);
-  if(!GF3dRender_BindModelSet(a->modelFiles[id],a->propTexture))GF_AssertFail();
-  if(((u8 *)&desc)[3]==0){
-   UnkStruct_FieldSysC0_SubC *obj=ov01_022040A4(unkC0,id);
-   if(id<fileCount)ov01_021E8F3C(id,FirstModel(a->modelFiles[id]),&obj->renderObj,a->propTexture,&desc,anim,unk104);
-  }
- }
+// Keep model registration in archive order. Yield only between complete
+// resources so a slow memory-stick read cannot leave a half-bound model.
+BOOL SSAreaLoadStep(AreaDataManager *a, void *unkC0, MapPropAnimationManager *anim, void *unkCC, void *unk104,
+                    u32 start) {
+    SSAreaLoad *load = a->load;
+    // Zero starts a new area. The remaining values index the one-based ID list.
+    if (!load->cursor) {
+        a->modelIDs = AllocAndReadWholeNarcMemberByIdPair(43, a->area.props, HEAP_ID_FIELD1);
+        load->count = a->modelIDs[0];
+        if (load->count >= 550)
+            GF_AssertFail();
+        a->mapTextureFile = AllocAndReadWholeNarcMemberByIdPair(44, a->area.textures, HEAP_ID_FIELD1);
+        a->propTextureFile = AllocAndReadWholeNarcMemberByIdPair(70, a->area.props, HEAP_ID_FIELD1);
+        a->mapTexture = NNS_G3dGetTex(a->mapTextureFile);
+        a->propTexture = load->count ? NNS_G3dGetTex(a->propTextureFile) : NULL;
+        if (!GF3dRender_AllocAndLoadTexResources(a->mapTexture))
+            GF_AssertFail();
+        StripTexture(a->mapTextureFile, a->mapTexture);
+        if (a->propTexture) {
+            if (!GF3dRender_AllocAndLoadTexResources(a->propTexture))
+                GF_AssertFail();
+            StripTexture(a->propTextureFile, a->propTexture);
+        }
+        if (a->area.animated != 0xffff)
+            ov01_0220463C(unkCC, a->area.animated);
+        for (int i = 0; i < 550; i++)
+            a->modelFiles[i] = NULL;
+        a->materialShape = NULL;
+        load->cursor = 1;
+    }
+    int fileCount = MapPropAnimationManager_GetAnimListNARCFileCount(anim);
+    while (load->cursor <= load->count) {
+        if (SSAreaBudgetSpent(start))
+            return FALSE;
+        int id = a->modelIDs[load->cursor];
+        if (id >= 550 || a->modelFiles[id])
+            GF_AssertFail();
+        a->modelFiles[id] = NARC_AllocAndReadWholeMember(load->models, id, HEAP_ID_FIELD1);
+        MapPropAnimListFile desc;
+        NARC_ReadWholeMember(a->animations, id, &desc);
+        if (!GF3dRender_BindModelSet(a->modelFiles[id], a->propTexture))
+            GF_AssertFail();
+        if (((u8 *)&desc)[3] == 0) {
+            UnkStruct_FieldSysC0_SubC *obj = ov01_022040A4(unkC0, id);
+            if (id < fileCount)
+                ov01_021E8F3C(id, FirstModel(a->modelFiles[id]), &obj->renderObj, a->propTexture, &desc, anim, unk104);
+        }
+        ++load->cursor;
+    }
+    if (SSAreaBudgetSpent(start))
+        return FALSE;
  if(!a->modelFiles[0]){
   a->modelFiles[0]=NARC_AllocAndReadWholeMember(load->models,0,HEAP_ID_FIELD1);
   ov01_022040A4(unkC0,0);
@@ -89,4 +115,10 @@ void AreaDataManager_Load(AreaDataManager *a,void *unkC0,MapPropAnimationManager
  ov01_021EA73C(a->area.resourceKind?ssdata_overlay_01_021FB878_ov01_02209A88:ssdata_overlay_01_021FB878_ov01_02209AB4,(UnkStruct_Ov01_021EA6C4 *)a->materialShape);
  {PSPNativeMemLog("[SS-AREA] loaded models=%u maptex=%u props=%u",load->count,a->area.textures,a->area.props);}
  Heap_Free(load);a->load=NULL;
+ return TRUE;
+}
+
+// Retain the synchronous SDK entry point for callers outside FieldMap_Init.
+void AreaDataManager_Load(AreaDataManager *a,void *unkC0,MapPropAnimationManager *anim,void *unkCC,void *unk104){
+    SSAreaLoadStep(a, unkC0, anim, unkCC, unk104, 0);
 }

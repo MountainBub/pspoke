@@ -6,6 +6,8 @@
 #include "constants/battle_menu.h"
 #pragma pack(pop)
 extern const OverlayManagerTemplate gOverlayTemplate_PartyMenu;
+extern const OverlayManagerTemplate gApplication_TitleScreen;
+extern int ssTitleRendering;
 extern BOOL __real_OverlayManager_Run(OverlayManager *);
 extern int __real_BattleInput_CheckTouch(BattleInput *);
 extern void SSLayout(int scene, int cursor);
@@ -21,12 +23,14 @@ BOOL __wrap_OverlayManager_Run(OverlayManager *manager) {
     APP(native_Bag_Main, SSBag);
     APP(PCBox_Main, SSPC);
     APP(Pokedex_Main, SSPair);
-    APP(Pokegear_Main, SSPair);
-    APP(PokegearMap_Main, SSMap);
+    // Each card runs its own overlay inside the gear. Keep both screens
+    // visible when switching cards, including during the parent transition.
+    APP(Pokegear_Main, SSGear);
+    APP(PokegearMap_Main, SSGear);
+    APP(PokegearPhone_Main, SSGear);
+    APP(PokegearRadio_Main, SSGear);
+    APP(PokegearConfigure_Main, SSGear);
     APP(FlyMap_Main, SSMap);
-    APP(PokegearPhone_Main, SSPhone);
-    APP(PokegearRadio_Main, SSPair);
-    APP(PokegearConfigure_Main, SSBottom);
     APP(OptionsMenu_Main, SSBottom);
     APP(TrainerCard_Main, SSPair);
     APP(TrainerCardMainApp_Main, SSPair);
@@ -37,7 +41,15 @@ BOOL __wrap_OverlayManager_Run(OverlayManager *manager) {
     APP(Battle_Main, SSArena);
     if (run == gOverlayTemplate_PartyMenu.exec) SSLayout(SSBottom, 0);
 #undef APP
-    return __real_OverlayManager_Run(manager);
+    // The intro and title share an overlay. Scope the renderer to the
+    // title callback and preserve the parent state across nested managers.
+    if (run != gApplication_TitleScreen.exec)
+        return __real_OverlayManager_Run(manager);
+    int previous = ssTitleRendering;
+    ssTitleRendering = 1;
+    BOOL result = __real_OverlayManager_Run(manager);
+    ssTitleRendering = previous;
+    return result;
 }
 
 int __wrap_BattleInput_CheckTouch(BattleInput *input) {
