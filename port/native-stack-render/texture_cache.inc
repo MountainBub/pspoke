@@ -129,15 +129,23 @@ struct TextureEntry {
     bool titleBinaryAlpha;
 #endif
 };
-static TextureEntry cache[128];
+// Goldenrod's street exceeds 128 bindings even though the small field
+// textures use only a fraction of the byte budget. Keep the same byte cap.
+#ifdef PSPOKE_SOULSILVER
+static constexpr unsigned kCacheMaxEntries = 192;
+#else
+static constexpr unsigned kCacheMaxEntries = 128;
+#endif
+static TextureEntry cache[kCacheMaxEntries];
 // Consecutive parts of a skinned model often use the same texture and palette.
 // Only skip GE commands after the normal VRAM validation and cache lookup.
 static const TextureEntry *boundTexture;
 static bool boundRepeatS, boundRepeatT;
 static unsigned cacheSize = 0, cacheBytes = 0, cacheNext = 0;
-static const unsigned kCacheMaxEntries = 128, kCacheMaxBytes = 2 * 1024 * 1024;
+static const unsigned kCacheMaxBytes = 2 * 1024 * 1024;
 // A hint only changes probe order. Eviction can move entries, so every
 // candidate still passes the complete key, mapping and VRAM checks.
+static_assert(kCacheMaxEntries <= 256, "Texture hints store byte-sized indices");
 static u8 textureHint[512];
 static unsigned bindClock, hintHits;
 extern "C" unsigned FullDexTextureHints() {

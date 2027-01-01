@@ -1584,18 +1584,20 @@ void G3SIM_MtxScale(fx32 *scale) {
     G3SIM_Matrix_t *currentMatrix = getCurrentMatrix();
 #ifdef PSPOKE_FULLDEX
 #ifdef PSPOKE_SOULSILVER
-    // The title repeatedly scales by 512. Integral factors have no fractional
+    // Field props frequently use unit scale or an integral model scale.
+    // Integral factors have no fractional
     // bits to round, and unsigned multiplication preserves fixed-point wrap.
     if (s_curMtxMode == GX_MTXMODE_POSITION_VECTOR && s[0] == s[1] && s[1] == s[2] &&
-        !(s[0] & (FX32_ONE - 1)) && !FullDexFieldActive()) {
+        !(s[0] & (FX32_ONE - 1))) {
         const u32 factor = s[0] / FX32_ONE;
         if (factor != 1) {
+            const bool scaleVectors = !ssTitleRendering && !FullDexFieldActive();
             for (unsigned i = 0; i < 3; ++i)
                 for (unsigned j = 0; j < 3; ++j) {
                     currentPositionMatrix.nums[i][j] *= factor;
                     // Lugia's model scale belongs to positions only. Scaling
                     // both the light and normal saturates the diffuse term.
-                    if (!ssTitleRendering)
+                    if (scaleVectors)
                         currentVectorMatrix.nums[i][j] *= factor;
                 }
             calculateClipMatrix();

@@ -2748,41 +2748,55 @@ static int Present(bool waitForVblank) {
     if (frames % 300 == 0)
         printf("[GU-LIST] frame=%u high_water=%u capacity=%u\n", frames, highWater, (unsigned)sizeof(list));
     GuFinishCounted();
-    GeSyncTimed(geSync3DUs);
-#if defined(PSPOKE_FULLDEX)
-    extern void FinishDisplayCapture(unsigned);
-#if defined(PSP_NATIVE_DEV) && !defined(PSPOKE_SOULSILVER)
-    lastGeWait = geSync3DUs - syncBefore;
-#endif
-    FinishDisplayCapture(geSync3DUs - syncBefore);
-    captureCoverage = false;
-#endif
-    PSPNativeG3TexturesComplete();
-    G3ListPendingFreeDrain();
     segmentOffset = 0;
     openFrame = false;
+    auto finishScene = [&]() {
+        GeSyncTimed(geSync3DUs);
+#if defined(PSPOKE_FULLDEX)
+        extern void FinishDisplayCapture(unsigned);
+#if defined(PSP_NATIVE_DEV) && !defined(PSPOKE_SOULSILVER)
+        lastGeWait = geSync3DUs - syncBefore;
+#endif
+        FinishDisplayCapture(geSync3DUs - syncBefore);
+        captureCoverage = false;
+#endif
+        PSPNativeG3TexturesComplete();
+        G3ListPendingFreeDrain();
 #ifdef OPT_GE_ASYNC
-    AsyncSettle();
+        AsyncSettle();
 #ifdef OPT_GE_ASYNC_VERIFY
-    if (verifyArmed) {
-        verifyArmed = false;
-        verifyChecks++;
-        unsigned h = AsyncResourceHash(verifyUsed);
-        if (h != verifyHash) {
-            verifyMismatch++;
-            printf("[GEASYNC-VERIFY] MISMATCH frame=%u\n", frames);
+        if (verifyArmed) {
+            verifyArmed = false;
+            verifyChecks++;
+            unsigned h = AsyncResourceHash(verifyUsed);
+            if (h != verifyHash) {
+                verifyMismatch++;
+                printf("[GEASYNC-VERIFY] MISMATCH frame=%u\n", frames);
+            }
+            if (verifyChecks % 300 == 0)
+                printf("[GEASYNC-VERIFY] checks=%u mismatches=%u\n", verifyChecks, verifyMismatch);
         }
-        if (verifyChecks % 300 == 0)
-            printf("[GEASYNC-VERIFY] checks=%u mismatches=%u\n", verifyChecks, verifyMismatch);
-    }
 #endif
 #endif
+    };
+    const bool keyboard = PSPNativeOskIsActive && PSPNativeOskFrameHook && PSPNativeOskIsActive();
+    // Field register binding and window snapshots only touch CPU memory. Let
+    // the GE finish the city while preparing them, then fence before any
+    // readback, atlas reuse or second list. Keep capture and OSK synchronous.
+#if defined(PSPOKE_SOULSILVER) && defined(PSPOKE_FULLDEX)
+    const bool overlap = fieldWide3D && FullDexFieldActive() && !mode && !keyboard &&
+                         !(reg32(0x64) & 0x80000000u);
+#else
+    constexpr bool overlap = false;
+#endif
+    if (!overlap)
+        finishScene();
     unsigned t0 = sceKernelGetSystemTimeLow();
 #ifdef PSPOKE_FULLDEX
     if (FullDex::gymBanner())
         leaderWait += t0 - leaderStart;
 #endif
-    if (PSPNativeOskIsActive && PSPNativeOskFrameHook && PSPNativeOskIsActive()) {
+    if (keyboard) {
         PresentKeyboard();
         ++frames;
         return 0;
@@ -2799,8 +2813,11 @@ static int Present(bool waitForVblank) {
 #ifdef PSPOKE_SOULSILVER
     // Preserve HBlank window effects before choosing a capture path.
     const int snapshot = SSNativeCaptureWindowRows(windowRows);
-    if (snapshot < 0)
+    if (snapshot < 0) {
+        if (overlap)
+            finishScene();
         return -3;
+    }
     rowWindows = snapshot;
     // Only the VRAM-C feedback display consumes this blend. Single-shot
     // captures on the normal display keep the existing SoulSilver path.
@@ -2845,6 +2862,8 @@ static int Present(bool waitForVblank) {
     FrameStart(engineB);
     AdvanceAtlasFrame();
     memset(packedObj, 0, sizeof packedObj);
+    if (overlap)
+        finishScene();
     bindUs = sceKernelGetSystemTimeLow() - t0;
     unsigned t1 = sceKernelGetSystemTimeLow();
     bool ge[2];
