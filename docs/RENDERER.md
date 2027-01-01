@@ -8,7 +8,7 @@ game-specific window handling and link the resulting library.
 
 Set `INCDIR` and `RENDER_DEFINES` before including `renderer.mk`. The shared
 fragment owns the release flags, texture tracking and the sampled developer
-profile. With `DEV=1`, provide `PSPNativeMemLog` and look for `[G3HW]` in the
+profile. With `DEV=1 G3_HWPROF=1`, provide `PSPNativeMemLog` and look for `[G3HW]` in the
 card log. Compare identical replays and layouts on the same hardware. The
 profile samples work and adds overhead, so measure final frame times in release.
 

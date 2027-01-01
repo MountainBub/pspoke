@@ -364,8 +364,7 @@ static void SIM_HandleG3CommandImpl(draw_msg_t *msg);
 static void ProcessCommandList(draw_msg_t *msg);
 static unsigned profileDepth;
 static unsigned profOuterN;
-#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_DEV) && !defined(PSP_NATIVE_G3_STATS) &&                  \
-    !defined(PSP_NATIVE_G3_HWPROF)
+#if defined(PSPOKE_FULLDEX) && !defined(PSP_NATIVE_G3_STATS) && !defined(PSP_NATIVE_G3_HWPROF)
 static constexpr bool sampleCommands = false;
 #else
 static constexpr bool sampleCommands = true;

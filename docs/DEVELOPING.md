@@ -61,7 +61,9 @@ test-only inputs and conflicting linker hooks.
   `[FPS]`/`[PERF]`/`[GEASYNC]` lines in `native-memlog.txt` every 600 frames.
 - `PSP_NATIVE_GAME_PROF`: `[GPROF]` game-thread buckets and allocator counters (adds link-time wraps). Platinum
   only: the SoulSilver Makefile has no `GAME_PROF`.
-- `PSP_NATIVE_G3_HWPROF` (both renderers): sampled `[G3HW]` 3D profile.
+- `PSP_NATIVE_G3_HWPROF` enables sampled `[G3HW]` 3D timing. Platinum enables it by default in dev builds.
+  For SoulSilver, use `G3_HWPROF=1 ./build.sh soulsilver --rom "/path/to/SoulSilver.nds" --dev`.
+  Timing individual commands can slow the animated title on hardware.
 
 Normal builds define none of these; error and startup lines are still logged. Use `#ifdef PSP_NATIVE_DEV` for any new
 debug output. printf is invisible on real hardware, so log through `PSPNativeMemLog`.
@@ -122,7 +124,7 @@ can be shared with a working game and which parts depend on the ROM revision.
 
 `--dev` builds `dist/platinum-dev/` or `dist/soulsilver-dev/` with an on-screen fps counter and performance lines
 written to `native-memlog.txt` next to the EBOOT: frame timing and GPU sync stats for both games, plus a
-3D renderer profile for both games and a game-thread profile on Platinum. Normal builds have no on-screen counter.
+3D renderer profile and game-thread profile on Platinum. Normal builds have no on-screen counter.
 
 FullDex logs naming-screen checkpoints to `keyboard-trace.txt` and detected fatal errors, aborts and keyboard memory check failures to `native-crash.txt`. Both files append across launches. Copy them along with `native-memlog.txt` after a crash. A freeze or loss of power may leave only the last checkpoint.
 

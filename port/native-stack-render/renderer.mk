@@ -2,10 +2,14 @@
 # OPT_TEX requires the VRAM generation service and write hooks.
 CFLAGS = -O2 -G0 -DSDL_MAIN_HANDLED -DSDK_PORT -DSDK_X86 -DSDK_TS -DSDK_4M -DSDK_FINALROM -DNNS_FINALROM -DMELONDS_PSP -DPSP_NATIVE_RGBA_OUTPUT=1 -ffunction-sections -fdata-sections -fno-strict-aliasing $(addprefix -I,$(INCDIR))
 OPT_REL ?= -DOPT_PRESCAN -DOPT_FASTDECODE -DOPT_MATH_CLIP -DOPT_MATH_BOX -DOPT_MATH_SCALE -DOPT_MATH_SCALE_NOP -DOPT_MATH_MUL43 -DOPT_MATH_LAZYFIN -DOPT_GE_ASYNC
-# DEV=1 adds the sampled [G3HW] 3D profile and DEV-only log lines.
+# Keep frame diagnostics independent of the per-command timer probes.
 DEV ?= 0
+G3_HWPROF ?= 1
 ifeq ($(DEV),1)
-OPT_REL += -DPSP_NATIVE_G3_HWPROF -DPSP_NATIVE_DEV
+OPT_REL += -DPSP_NATIVE_DEV
+ifeq ($(G3_HWPROF),1)
+OPT_REL += -DPSP_NATIVE_G3_HWPROF
+endif
 endif
 OPT_TEX ?= -DOPT_TEX_DIRTY
 CXXFLAGS = $(RENDER_DEFINES) $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti $(OPT_REL) $(OPT_TEX) $(RENDER_EXTRA)

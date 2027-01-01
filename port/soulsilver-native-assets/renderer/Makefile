@@ -5,6 +5,8 @@ SHARED = ../../native-stack-render
 RENDER_DEFINES = -DPSPOKE_SOULSILVER -DPSPOKE_FULLDEX -DPSPOKE_DIRECT_VRAM_STORES
 # Keep the field command decoder and GE submission loops optimized on Allegrex.
 RENDER_EXTRA += -O3
+# Timing individual commands interrupts the animated title's fast decoder.
+G3_HWPROF ?= 0
 include $(SHARED)/renderer.mk
 
 RENDER_CLEAN = window_adapter.o window_adapter.d

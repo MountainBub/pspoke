@@ -7,7 +7,7 @@ Use [build.sh](../build.sh) for packages and [tests/run.sh](../tests/run.sh) for
 | Profile | Both games | Platinum | SoulSilver |
 |---|---|---|---|
 | Release | Default `DEV=0`, normal renderer, ROM cache on, firmware keyboard, no frame limit | FullDex with ride maps, `GAME_PROF` unset | `PSP_NATIVE_PLAY=1 PSP_NATIVE_PROBE_FRAMES=0` |
-| Development | `--dev` sets `DEV=1` on the app and renderer. Adds FPS, timings and sampled 3D profiling | `GAME_PROF` defaults to 1, ride maps off | Same play and frame settings as release |
+| Development | `--dev` sets `DEV=1` on the app and renderer. Adds FPS and frame timings | `GAME_PROF` and `G3_HWPROF` default to 1, ride maps off | Same play and frame settings as release. Set `G3_HWPROF=1` for 3D profiling |
 | Replay | `DEV=0`, test hooks only as needed, normal renderer by default | Compile the frame bound and optional input header into the app | Play mode with a 100000-frame bound and runtime input script |
 | Renderer verification | Replay with `--verify-renderer` and executable `PPSSPP_HEADLESS` | Link Platinum's `libverify-render.a` | Link SoulSilver's `libverify-render.a` |
 | Uncached diagnostic | Add `-DNO_ROM_CACHE` to the app for a read comparison. Keep the selected play settings | Append to `EXTRA_CFLAGS` alongside `-DPSPOKE_FULLDEX` | Pass through `FRAME_DUMP_CFLAGS` |
@@ -42,7 +42,7 @@ For either app, frame dumps require `PSP_NATIVE_FRAME_DUMP`, both half-open fram
 
 ## [Shared renderer](../port/native-stack-render/renderer.mk)
 
-Both ports default to `OPT_PRESCAN`, `OPT_FASTDECODE`, the math optimizations listed in `OPT_REL`, asynchronous GE submission (`OPT_GE_ASYNC`) and dirty texture tracking (`OPT_TEX_DIRTY`). `DEV=1` appends `PSP_NATIVE_DEV` and `PSP_NATIVE_G3_HWPROF` to `OPT_REL`. A command-line `OPT_REL` replaces that list and takes precedence over the append. Use `RENDER_EXTRA` for additive probes.
+Both ports default to `OPT_PRESCAN`, `OPT_FASTDECODE`, the math optimizations listed in `OPT_REL`, asynchronous GE submission (`OPT_GE_ASYNC`) and dirty texture tracking (`OPT_TEX_DIRTY`). `DEV=1` appends `PSP_NATIVE_DEV` to `OPT_REL`. With `G3_HWPROF=1`, it also appends `PSP_NATIVE_G3_HWPROF` for sampled 3D timing. A command-line `OPT_REL` replaces that list and takes precedence over the append. Use `RENDER_EXTRA` for additive probes.
 
 - Keep `OPT_TEX_DIRTY` paired with `vram_dirty.o` and write tracking. [SoulSilver's wrappers](../port/soulsilver-native-assets/renderer/Makefile) set `PSPOKE_SOULSILVER`, `PSPOKE_FULLDEX` and `PSPOKE_DIRECT_VRAM_STORES`. Preserve direct-store validation. Use `OPT_TEX=` to disable the shortcut when hooks are unavailable. Texture verification needs the shortcut enabled to exercise skipped hits. See [VRAM tracking](RENDERER.md).
 - Both archives need `native_gpu.o` and `GPU2D_Soft.o`. Normal links use `libnative-render-gu2d.a` (copied as `libss-render.a` for SoulSilver). Verification uses separate `*.verify.o` objects with `PSPOKE_FULLDEX`, `PSP_NATIVE_DECODE_ORACLE`, `PSP_NATIVE_LIST_CACHE_VERIFY` and `OPT_TEX_VERIFY`. Select one matching archive via `RENDER_LIB`. The `check-renderer` target checks syntax with verification flags and strict pointer arithmetic and format diagnostics.
